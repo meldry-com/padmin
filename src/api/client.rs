@@ -54,6 +54,27 @@ where
         builder = builder.header("Content-Type", "application/json");
     }
 
+    // Keep the timer alive until the response body has also been consumed.
+    let controller = web_sys::AbortController::new()
+        .map_err(|_| HttpError::message("Unable to create request controller"))?;
+    let signal = controller.signal();
+    let builder = builder.abort_signal(Some(&signal));
+    let timeout_ms = if method == "GET" { 15_000 } else { 60_000 };
+    let _timer = gloo_timers::callback::Timeout::new(timeout_ms, move || controller.abort());
+    let transport_error = |error: gloo_net::Error| HttpError {
+        message: if signal.aborted() {
+            if method == "GET" {
+                "Request timed out".into()
+            } else {
+                "Request timed out. Refresh to check the result before trying again.".into()
+            }
+        } else {
+            error.to_string()
+        },
+        status: 0,
+        body: None,
+        request_id: rid.clone(),
+    };
     let request = if let Some(body) = body {
         builder.body(body).map_err(|e| HttpError {
             message: e.to_string(),
@@ -70,16 +91,9 @@ where
         })?
     };
 
-    let response = request.send().await.map_err(|e| HttpError {
-        message: e.to_string(),
-        status: 0,
-        body: None,
-        request_id: rid.clone(),
-    })?;
-
-    if generation != crate::api::auth::session_generation() {
-        return Err(HttpError::message("Response belongs to a retired session"));
-    }
+    let response = request.send().await;
+    ensure_current(generation, crate::api::auth::session_generation())?;
+    let response = response.map_err(&transport_error)?;
     let status = response.status();
     let duration_ms = js_sys::Date::now() - start_time;
     perf::record_api_call(url, method, duration_ms, status);
@@ -95,12 +109,9 @@ where
         });
     }
 
-    let text = response.text().await.map_err(|e| HttpError {
-        message: e.to_string(),
-        status,
-        body: None,
-        request_id: rid.clone(),
-    })?;
+    let text = response.text().await;
+    ensure_current(generation, crate::api::auth::session_generation())?;
+    let text = text.map_err(transport_error)?;
 
     if status >= 400 {
         let (message, error_body) = format_error(status, &text);
@@ -112,9 +123,6 @@ where
         });
     }
 
-    if generation != crate::api::auth::session_generation() {
-        return Err(HttpError::message("Response belongs to a retired session"));
-    }
     serde_json::from_str(&text).map_err(|e| HttpError {
         message: format!("JSON parse error: {e}"),
         status,
@@ -139,27 +147,44 @@ pub async fn api_client<T: DeserializeOwned>(
     method: &str,
     body: Option<String>,
 ) -> Result<T, HttpError> {
-    let attempted = storage::get_item("access_token");
-    let result = raw_fetch::<T, _>(url, method, body.clone(), format_matrix_error).await;
+    authenticated_fetch(url, method, body, format_matrix_error).await
+}
 
-    // Any 401 means "this token isn't valid" — the specific errcode
-    // varies by backend (palpo uses `M_UNKNOWN_TOKEN`, pasion uses a
-    // JSON:API envelope). Try to refresh and retry once; if that
-    // fails, the shared handler clears session state and AppLayout's
-    // heartbeat redirects to the login page on its next tick.
-    if let Err(ref err) = result {
-        if err.status == 401
-            && ((attempted != storage::get_item("access_token")
-                && storage::get_item("access_token").is_some())
-                || crate::api::auth::handle_unauthorized().await)
-        {
-            return raw_fetch::<T, _>(url, method, body, format_matrix_error).await;
-        }
-        if err.status == 403 {
-            crate::api::auth::handle_forbidden();
-        }
+fn ensure_current(start: u64, current: u64) -> Result<(), HttpError> {
+    if start == current {
+        Ok(())
+    } else {
+        Err(HttpError::message("Response belongs to a retired session"))
     }
+}
 
+type ErrorFormatter = fn(u16, &str) -> (String, Option<MatrixError>);
+
+/// Matrix and Pasion share one refresh policy. A refreshed token may be used
+/// once, but neither a late response nor a refresh authorizes crossing login
+/// generations, even when the next account already has a valid token.
+pub(super) async fn authenticated_fetch<T: DeserializeOwned>(
+    url: &str,
+    method: &str,
+    body: Option<String>,
+    format_error: ErrorFormatter,
+) -> Result<T, HttpError> {
+    use crate::api::auth::{handle_forbidden, handle_unauthorized, session_generation};
+    let generation = session_generation();
+    let attempted = storage::get_item("access_token");
+    let result = raw_fetch(url, method, body.clone(), format_error).await;
+    ensure_current(generation, session_generation())?;
+    match result.as_ref().err().map(|e| e.status) {
+        Some(401) => {
+            let current = storage::get_item("access_token");
+            if (current.is_some() && attempted != current) || handle_unauthorized().await {
+                ensure_current(generation, session_generation())?;
+                return raw_fetch(url, method, body, format_error).await;
+            }
+        }
+        Some(403) => handle_forbidden(),
+        _ => {}
+    }
     result
 }
 
@@ -195,5 +220,17 @@ pub fn get_search_order(order: &str) -> &'static str {
     match order.to_lowercase().as_str() {
         "desc" => "b",
         _ => "f",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retired_response_cannot_trigger_http_error_handling() {
+        assert!(ensure_current(7, 7).is_ok());
+        let retired = ensure_current(7, 8).unwrap_err();
+        assert_eq!(retired.status, 0);
     }
 }

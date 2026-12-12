@@ -1,6 +1,6 @@
 use serde::de::DeserializeOwned;
 
-use crate::api::client::raw_fetch;
+use crate::api::client::authenticated_fetch;
 use crate::types::*;
 use crate::utils::error::{HttpError, MatrixError};
 use crate::utils::storage;
@@ -39,26 +39,7 @@ async fn pasion_fetch<T: DeserializeOwned>(
         get_pasion_url().ok_or_else(|| HttpError::message("Pasion URL is not configured"))?;
     let url = format!("{}/api/admin/v1{path}", base.trim_end_matches('/'));
 
-    let attempted = storage::get_item("access_token");
-    let result = raw_fetch::<T, _>(&url, method, body.clone(), format_pasion_error).await;
-
-    // On any 401, try to refresh the access token and retry once. If
-    // refresh fails, the shared handler clears the stored session so
-    // AppLayout's `is_authenticated()` heartbeat redirects to /login.
-    if let Err(ref err) = result {
-        if err.status == 401
-            && ((attempted != storage::get_item("access_token")
-                && storage::get_item("access_token").is_some())
-                || crate::api::auth::handle_unauthorized().await)
-        {
-            return raw_fetch::<T, _>(&url, method, body, format_pasion_error).await;
-        }
-        if err.status == 403 {
-            crate::api::auth::handle_forbidden();
-        }
-    }
-
-    result
+    authenticated_fetch(&url, method, body, format_pasion_error).await
 }
 
 // ── JSON:API envelope helpers ──────────────────────────────────────────────
