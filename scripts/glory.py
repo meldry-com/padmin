@@ -1,4 +1,4 @@
-"""Glory build entry: all compiler/download/temp output is explicitly on D:."""
+"""Glory build entry using the caller's Cargo configuration."""
 import argparse
 import json
 import hashlib
@@ -8,25 +8,16 @@ from pathlib import Path
 import shutil
 import subprocess
 import tomllib
+from local_build_paths import cargo_target, local_build_path
 
 ROOT = Path(__file__).resolve().parents[1]
 WSL = os.name != 'nt' and 'microsoft' in platform.release().lower()
 REMOTE = os.environ.get('PADMIN_REMOTE_BUILD') == '1' and os.name != 'nt' and not WSL
-requested_cache = Path(os.environ.get('PADMIN_BUILD_ROOT', '/mnt/d/BuildCache/meldry-visual-20261025/padmin' if WSL else 'D:/BuildCache/meldry-visual-20261025/padmin'))
+requested_cache = Path(os.environ.get('PADMIN_BUILD_ROOT', local_build_path('meldry-visual-20261025/padmin')))
 if REMOTE and not requested_cache.is_absolute():
     raise RuntimeError('Remote CI requires an absolute PADMIN_BUILD_ROOT')
 CACHE = requested_cache.resolve()
-if WSL:
-    if not CACHE.is_relative_to(Path('/mnt/d/BuildCache')):
-        raise RuntimeError('WSL builds must use /mnt/d/BuildCache')
-    storage = subprocess.check_output(['findmnt', '--noheadings', '--output', 'SOURCE', '--target', '/mnt/d'], text=True).strip()
-    if not storage.lower().startswith('d:'):
-        raise RuntimeError(f'WSL /mnt/d is not verified as the D: drive: {storage}')
-elif not REMOTE and CACHE.drive.lower() != 'd:':
-    raise RuntimeError('Local builds must use a D: build root; remote CI must explicitly set PADMIN_REMOTE_BUILD=1')
-os.environ.update(CARGO_HOME=str(CACHE / 'cargo') if REMOTE else ('/mnt/d/BuildCache/cargo' if WSL else 'D:/BuildCache/cargo'), CARGO_TARGET_DIR=str(CACHE / 'target'), TEMP=str(CACHE / 'tmp'), TMP=str(CACHE / 'tmp'), TMPDIR=str(CACHE / 'tmp'))
-for path in [CACHE / 'tmp', CACHE / 'target', Path(os.environ['CARGO_HOME'])]:
-    path.mkdir(parents=True, exist_ok=True)
+CACHE.mkdir(parents=True, exist_ok=True)
 
 def run(*args, capture=False):
     return subprocess.run(args, cwd=ROOT, check=True, text=True, capture_output=capture)
@@ -75,11 +66,7 @@ def main():
     parser.add_argument('--oauth-client-id', default=os.environ.get('PADMIN_OAUTH_CLIENT_ID','01KMQPADM1N000000000000000'))
     parser.add_argument('--palpo-admin-url', default=os.environ.get('PALPO_ADMIN_URL',''))
     args=parser.parse_args()
-    metadata=json.loads(run('cargo','metadata','--locked','--no-deps','--format-version','1',capture=True).stdout)
-    actual=Path(metadata['target_directory']).resolve()
-    expected=(CACHE/'target').resolve()
-    if actual != expected or (not REMOTE and not WSL and actual.drive.lower() != 'd:'):
-        raise RuntimeError(f'Unexpected Cargo target directory: {actual}')
+    actual=cargo_target()
     print(f'Verified target_directory={actual}',flush=True)
     if args.command=='metadata': return
     if args.command=='fingerprint':
@@ -95,7 +82,7 @@ def main():
         if not args.dev: build_args.append('--release')
         run(*build_args)
         output=CACHE/'dist'; output.mkdir(exist_ok=True)
-        run(os.environ.get('WASM_BINDGEN', 'wasm-bindgen'),str(expected/'wasm32-unknown-unknown'/('debug' if args.dev else 'release')/'padmin.wasm'),'--target','web','--out-dir',str(output/'pkg'))
+        run(os.environ.get('WASM_BINDGEN', 'wasm-bindgen'),str(actual/'wasm32-unknown-unknown'/('debug' if args.dev else 'release')/'padmin.wasm'),'--target','web','--out-dir',str(output/'pkg'))
         (output/'index.html').write_text((ROOT/'index.html').read_text().replace('<base href="/">', '<base href="'+args.base_path.rstrip('/')+'/">'))
         shutil.copy(ROOT/'src/style.css',output/'style.css')
         shutil.copy(ROOT/'src/semantic.css',output/'semantic.css')
