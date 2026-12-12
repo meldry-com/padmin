@@ -14,11 +14,6 @@ const DASHBOARD_ACTIVE_USER_COUNT_CACHE_KEY: &str = "dashboard_active_user_count
 /// than relying on one oversized request.
 pub const EXPORT_PAGE_SIZE: u64 = 500;
 
-/// Upper bound on the number of devices we fetch in one request when wiping a
-/// user's devices. A single user is never expected to have anywhere near this
-/// many sessions, so one page suffices.
-const ALL_DEVICES_LIMIT: u64 = 10_000;
-
 fn user_list_cache_key(
     page: u64,
     per_page: u64,
@@ -75,7 +70,17 @@ pub async fn get_users(
     order: &str,
     search_term: &str,
 ) -> Result<ListResponse<UserRecord>, HttpError> {
-    let from = (page - 1) * per_page;
+    let from = page.saturating_sub(1).saturating_mul(per_page);
+    get_users_from(from, per_page, order_by, order, search_term).await
+}
+
+async fn get_users_from(
+    from: u64,
+    per_page: u64,
+    order_by: &str,
+    order: &str,
+    search_term: &str,
+) -> Result<ListResponse<UserRecord>, HttpError> {
     let from_str = from.to_string();
     let limit_str = per_page.to_string();
     let dir = get_search_order(order);
@@ -101,30 +106,63 @@ pub async fn get_users(
     })
 }
 
-/// Fetch every user by paging through the admin API until the reported
-/// `total` is exhausted. Used by the CSV export so we never depend on a single
-/// oversized request returning all rows.
-pub async fn get_all_users_for_export(
-    order_by: &str,
-    order: &str,
-) -> Result<Vec<UserRecord>, HttpError> {
-    let mut all = Vec::new();
-    let mut page = 1u64;
-
+/// The server may cap page size. Advance by rows received, not by the
+/// requested limit. Never present a partial or duplicate export as complete.
+pub async fn export_users(mut write: impl FnMut(&UserRecord)) -> Result<usize, HttpError> {
+    let mut progress = ExportProgress::default();
     loop {
-        let response = get_users(page, EXPORT_PAGE_SIZE, order_by, order, "").await?;
-        let fetched = response.data.len() as u64;
-        all.extend(response.data);
-
-        // Stop once we've collected the reported total, or the backend
-        // returned a short/empty page (defensive against a missing total).
-        if fetched == 0 || all.len() as u64 >= response.total {
-            break;
+        let response = get_users_from(
+            progress.ids.len() as u64,
+            EXPORT_PAGE_SIZE,
+            "name",
+            "ASC",
+            "",
+        )
+        .await?;
+        let done = progress.accept(
+            response.total,
+            response.data.iter().map(|row| row.id.as_str()),
+        )?;
+        for row in &response.data {
+            write(row);
         }
-        page += 1;
+        if done {
+            return Ok(progress.ids.len());
+        }
     }
+}
 
-    Ok(all)
+#[derive(Default)]
+struct ExportProgress {
+    ids: std::collections::HashSet<String>,
+    total: Option<u64>,
+}
+
+impl ExportProgress {
+    fn accept<'a>(
+        &mut self,
+        total: u64,
+        mut ids: impl Iterator<Item = &'a str>,
+    ) -> Result<bool, HttpError> {
+        let old = self.ids.len();
+        if *self.total.get_or_insert(total) != total
+            || !ids.all(|id| self.ids.insert(id.to_owned()))
+        {
+            return Err(HttpError::message(
+                "The user list changed during export. Please retry.",
+            ));
+        }
+        let count = self.ids.len() as u64;
+        if count == total {
+            Ok(true)
+        } else if count > total || old == self.ids.len() {
+            Err(HttpError::message(
+                "The server returned an incomplete user list. Export cancelled.",
+            ))
+        } else {
+            Ok(false)
+        }
+    }
 }
 
 pub async fn get_users_cached(
@@ -309,15 +347,43 @@ pub async fn delete_user_device(user_id: &str, device_id: &str) -> Result<(), Ht
     Ok(())
 }
 
+/// Always drain the first page because deletions shift the remaining rows.
 pub async fn delete_all_user_devices(user_id: &str) -> Result<u64, HttpError> {
-    let devices = get_user_devices(user_id, 1, ALL_DEVICES_LIMIT).await?;
-    let mut deleted = 0u64;
-    for device in &devices.data {
-        if delete_user_device(user_id, &device.id).await.is_ok() {
-            deleted += 1;
+    let mut deleted = std::collections::HashSet::new();
+    loop {
+        let page = get_user_devices(user_id, 1, 100)
+            .await
+            .map_err(|e| deletion_error(deleted.len(), e))?;
+        if page.data.is_empty() {
+            if page.total == 0 {
+                return Ok(deleted.len() as u64);
+            }
+            return Err(deletion_error(
+                deleted.len(),
+                HttpError::message("Empty page with devices remaining"),
+            ));
+        }
+        for device in page.data {
+            if deleted.contains(&device.id) {
+                return Err(deletion_error(
+                    deleted.len(),
+                    HttpError::message("A deleted device appeared again"),
+                ));
+            }
+            delete_user_device(user_id, &device.id)
+                .await
+                .map_err(|e| deletion_error(deleted.len(), e))?;
+            deleted.insert(device.id);
         }
     }
-    Ok(deleted)
+}
+
+fn deletion_error(deleted: usize, mut error: HttpError) -> HttpError {
+    error.message = format!(
+        "Deleted {deleted} devices before stopping. Refresh before retrying. {}",
+        error.message
+    );
+    error
 }
 
 pub async fn delete_user_threepid(
@@ -416,4 +482,39 @@ pub async fn send_server_notice(user_id: &str, body: &str) -> Result<String, Htt
 
     let response: Resp = api_client(&url, "POST", Some(req_body)).await?;
     Ok(response.event_id)
+}
+
+#[cfg(test)]
+mod bulk_tests {
+    use super::*;
+
+    #[test]
+    fn export_advances_by_actual_rows_even_on_short_pages() {
+        let mut p = ExportProgress::default();
+        assert!(!p.accept(3, ["a", "b"].into_iter()).unwrap());
+        assert_eq!(p.ids.len(), 2);
+        assert!(p.accept(3, ["c"].into_iter()).unwrap());
+        assert!(
+            ExportProgress::default()
+                .accept(0, std::iter::empty())
+                .unwrap()
+        );
+    }
+
+    #[test]
+    fn export_rejects_changed_totals_repeats_and_empty_intermediate_pages() {
+        for (total, ids) in [(3, vec!["b"]), (2, vec!["a"]), (2, vec![])] {
+            let mut p = ExportProgress::default();
+            assert!(!p.accept(2, ["a"].into_iter()).unwrap());
+            assert!(p.accept(total, ids.into_iter()).is_err());
+        }
+    }
+
+    #[test]
+    fn partial_deletion_keeps_server_error_and_progress() {
+        let e = deletion_error(3, HttpError::from_status(409, "Busy"));
+        assert_eq!(e.status, 409);
+        assert!(e.message.contains("3 devices"));
+        assert!(e.message.contains("Busy"));
+    }
 }
