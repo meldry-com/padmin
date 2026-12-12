@@ -109,6 +109,10 @@ async fn pasion_fetch_list<T: DeserializeOwned>(
 /// cursor of the last item when Pasion reports a next page.
 async fn pasion_fetch_page<T: DeserializeOwned>(path: &str) -> Result<PasionPage<T>, HttpError> {
     let raw: serde_json::Value = pasion_fetch(path, "GET", None).await?;
+    decode_page(&raw)
+}
+
+fn decode_page<T: DeserializeOwned>(raw: &serde_json::Value) -> Result<PasionPage<T>, HttpError> {
     let count = raw
         .pointer("/meta/count")
         .and_then(serde_json::Value::as_u64);
@@ -120,11 +124,15 @@ async fn pasion_fetch_page<T: DeserializeOwned>(path: &str) -> Result<PasionPage
         .pointer("/links/next")
         .is_some_and(|next| !next.is_null());
     let next_cursor = if has_next {
-        data_arr
-            .last()
-            .and_then(|item| item.pointer("/meta/page/cursor"))
-            .and_then(serde_json::Value::as_str)
-            .map(str::to_string)
+        Some(
+            data_arr
+                .last()
+                .and_then(|item| item.pointer("/meta/page/cursor"))
+                .and_then(serde_json::Value::as_str)
+                .filter(|cursor| !cursor.is_empty())
+                .ok_or_else(|| HttpError::message("Pasion returned a next page without a cursor"))?
+                .to_owned(),
+        )
     } else {
         None
     };
@@ -237,6 +245,28 @@ pub async fn pasion_set_password(
     Ok(())
 }
 
+/// Existing-account reset is one server transaction. Do not fall back to
+/// set-password on servers which lack the atomic reset operation.
+pub async fn pasion_reset_password(
+    id: &str,
+    password: &str,
+    skip_password_check: bool,
+    end_browser_sessions: bool,
+) -> Result<u64, HttpError> {
+    #[derive(serde::Deserialize)]
+    struct ResetResult {
+        sessions_terminated: u64,
+    }
+    let body = serde_json::json!({ "password": password, "skip_password_check": skip_password_check, "end_browser_sessions": end_browser_sessions });
+    let result: ResetResult = pasion_fetch(
+        &format!("/users/{}/reset-password", urlencoding::encode(id)),
+        "POST",
+        Some(body.to_string()),
+    )
+    .await?;
+    Ok(result.sessions_terminated)
+}
+
 /// Result of `POST /users/{id}/risk-action`.
 #[derive(Debug, Clone, Default, serde::Deserialize, serde::Serialize)]
 pub struct PasionRiskActionResult {
@@ -250,9 +280,7 @@ pub async fn pasion_risk_action(
     reason: Option<&str>,
 ) -> Result<PasionRiskActionResult, HttpError> {
     // Pasion exposes a single POST /users/{id}/risk-action endpoint that
-    // takes `{action, reason}` in the body. Valid actions are `lock`,
-    // `force_password_reset` (currently just a lock), and
-    // `terminate_sessions`.
+    // takes a lock or terminate_sessions action and an optional reason.
     let body = serde_json::json!({ "action": action, "reason": reason });
     pasion_fetch(
         &format!("/users/{}/risk-action", urlencoding::encode(id)),
@@ -264,18 +292,41 @@ pub async fn pasion_risk_action(
 
 // ── User Emails ────────────────────────────────────────────────────────────
 
-pub async fn pasion_get_user_emails(
-    user_id: Option<&str>,
-) -> Result<Vec<PasionUserEmail>, HttpError> {
-    let path = if let Some(uid) = user_id {
-        format!(
-            "/user-emails?page[first]=100&filter[user]={}",
-            urlencoding::encode(uid)
-        )
-    } else {
-        "/user-emails?page[first]=100".to_string()
-    };
-    Ok(pasion_fetch_list::<PasionUserEmail>(&path).await?.data)
+#[derive(Debug, Copy, Clone)]
+pub enum AccountList {
+    Emails,
+    BrowserSessions,
+    ClientSessions,
+}
+
+impl AccountList {
+    fn path(self, user: &str, after: Option<&str>) -> String {
+        let resource = match self {
+            Self::Emails => "user-emails",
+            Self::BrowserSessions => "user-sessions",
+            Self::ClientSessions => "oauth2-sessions",
+        };
+        let mut path = format!(
+            "/{resource}?page[first]=25&filter[user]={}",
+            urlencoding::encode(user)
+        );
+        if !matches!(self, Self::Emails) {
+            path.push_str("&filter[status]=active");
+        }
+        if let Some(cursor) = after {
+            path.push_str("&page[after]=");
+            path.push_str(&urlencoding::encode(cursor));
+        }
+        path
+    }
+
+    pub async fn fetch<T: DeserializeOwned>(
+        self,
+        user: &str,
+        after: Option<&str>,
+    ) -> Result<PasionPage<T>, HttpError> {
+        pasion_fetch_page(&self.path(user, after)).await
+    }
 }
 
 pub async fn pasion_add_user_email(
@@ -313,20 +364,6 @@ pub async fn pasion_delete_user_email(id: &str) -> Result<(), HttpError> {
 // "browser session" vocabulary in the frontend names because that's what
 // users see in the UI.
 
-pub async fn pasion_get_browser_sessions(
-    user_id: Option<&str>,
-    active_only: bool,
-) -> Result<Vec<PasionBrowserSession>, HttpError> {
-    let mut path = "/user-sessions?page[first]=100".to_string();
-    if let Some(uid) = user_id {
-        path.push_str(&format!("&filter[user]={}", urlencoding::encode(uid)));
-    }
-    if active_only {
-        path.push_str("&filter[status]=active");
-    }
-    Ok(pasion_fetch_list::<PasionBrowserSession>(&path).await?.data)
-}
-
 pub async fn pasion_finish_browser_session(id: &str) -> Result<(), HttpError> {
     let _: serde_json::Value = pasion_fetch(
         &format!("/user-sessions/{}/finish", urlencoding::encode(id)),
@@ -347,17 +384,6 @@ pub async fn pasion_get_oauth2_sessions(
     } else {
         "/oauth2-sessions".to_string()
     };
-    Ok(pasion_fetch_list::<PasionOAuth2Session>(&path).await?.data)
-}
-
-/// Active OAuth2 (client) sessions of one user, e.g. their Matrix clients.
-pub async fn pasion_get_active_oauth2_sessions_for_user(
-    user_id: &str,
-) -> Result<Vec<PasionOAuth2Session>, HttpError> {
-    let path = format!(
-        "/oauth2-sessions?page[first]=100&filter[user]={}&filter[status]=active",
-        urlencoding::encode(user_id)
-    );
     Ok(pasion_fetch_list::<PasionOAuth2Session>(&path).await?.data)
 }
 
@@ -732,6 +758,51 @@ mod tests {
             format_pasion_error(502, "upstream failed")
                 .0
                 .contains("upstream failed")
+        );
+    }
+}
+
+#[cfg(test)]
+mod account_tests {
+    use super::*;
+
+    #[test]
+    fn account_pages_preserve_user_status_and_cursor() {
+        for list in [
+            AccountList::Emails,
+            AccountList::BrowserSessions,
+            AccountList::ClientSessions,
+        ] {
+            let first = list.path("user", None);
+            assert!(first.contains("filter[user]=user"));
+            assert_eq!(
+                first.contains("filter[status]=active"),
+                !matches!(list, AccountList::Emails)
+            );
+            assert_eq!(
+                list.path("user", Some("a/b")),
+                format!("{first}&page[after]=a%2Fb")
+            );
+        }
+    }
+
+    #[test]
+    fn last_resource_supplies_cursor_only_when_another_page_exists() {
+        let mut raw = serde_json::json!({
+            "data":[{"id":"row","attributes":{},"meta":{"page":{"cursor":"next-id"}}}],
+            "links":{"next":"/page2"}, "meta":{"count":101}
+        });
+        let page = decode_page::<PasionUserEmail>(&raw).unwrap();
+        assert_eq!(page.count, Some(101));
+        assert_eq!(page.next_cursor.as_deref(), Some("next-id"));
+        raw["data"][0]["meta"] = serde_json::Value::Null;
+        assert!(decode_page::<PasionUserEmail>(&raw).is_err());
+        raw["links"]["next"] = serde_json::Value::Null;
+        assert!(
+            decode_page::<PasionUserEmail>(&raw)
+                .unwrap()
+                .next_cursor
+                .is_none()
         );
     }
 }

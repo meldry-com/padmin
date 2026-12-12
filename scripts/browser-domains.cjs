@@ -15,7 +15,7 @@ h.route('GET',/^\/_palpo\/admin\/v1\/known_users\//,()=>({json:{user_id:'@remote
 h.route('GET','/api/admin/v1/users',r=>failAccounts?{status:500,json:{errors:[{title:'fixture list failure'}]}}:{json:{data:[{id:'account-1',attributes:account,meta:{page:{cursor:'cursor-1'}}}],meta:{count:2},links:{next:r.query['page[after]']?null:'next'}}});
 h.route('GET','/api/admin/v1/users/account-1',()=>({json:{data:account}}));
 h.route('PATCH','/api/admin/v1/users/account-1',r=>{account={...account,...r.body,locked_at:r.body.locked?'now':null};return {json:{data:account}};});
-h.route('POST','/api/admin/v1/users/account-1/set-password',()=>({json:{}}));
+h.route('POST','/api/admin/v1/users/account-1/reset-password',()=>({json:{sessions_terminated:1}}));
 h.route('POST','/api/admin/v1/users/account-1/risk-action',r=>({json:{sessions_terminated:2}}));
 h.route('GET','/api/admin/v1/audit-feed',()=>({json:{data:Array.from({length:70},(_,i)=>({id:`audit-${i}`,attributes:{operation:'login',created_at:'now'}}))}}));
 let provider={id:'provider-1',human_name:'Fixture OIDC',source:'manual',issuer:'https://issuer.example.test',client_id:'fixture-client',scope:'openid email profile',token_endpoint_auth_method:'client_secret_basic',id_token_signed_response_alg:'RS256',discovery_mode:'oidc',pkce_mode:'auto',on_backchannel_logout:'do_nothing',ui_order:0};
