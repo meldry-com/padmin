@@ -1,3 +1,4 @@
+const { localBuildPath } = require('./scripts/local-build-paths.cjs');
 import { defineConfig, devices } from "@playwright/test";
 import { PADMIN_URL } from "./e2e/helpers/services";
 
@@ -8,8 +9,8 @@ export default defineConfig({
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 2 : 0,
   workers: 1,
-  reporter: [["html", { open: "never", outputFolder: "D:/BuildCache/meldry-visual-20261025/padmin/playwright-report" }], ["list"]],
-  outputDir: "D:/BuildCache/meldry-visual-20261025/padmin/test-results",
+  reporter: [["html", { open: "never", outputFolder: localBuildPath("meldry-visual-20261025/padmin/playwright-report") }], ["list"]],
+  outputDir: localBuildPath("meldry-visual-20261025/padmin/test-results"),
   timeout: 60_000,
   expect: { timeout: 15_000 },
 

@@ -1,14 +1,14 @@
+const { localBuildPath } = require("./local-build-paths.cjs");
 // Stateful protocol fixtures. This file never forges an in-memory application session.
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const {spawnSync}=require('node:child_process');
-const CACHE='D:/BuildCache/meldry-visual-20261025/padmin';
+const CACHE=localBuildPath('meldry-visual-20261025/padmin');
 function playwright(){
   if(process.env.PADMIN_PLAYWRIGHT) return require(process.env.PADMIN_PLAYWRIGHT);
-  try { return require('playwright'); } catch {}
-  return require('D:/BuildCache/glory-dependencies/browser/node_modules/playwright');
+  return require('playwright');
 }
 async function closeOwnedBrowser(server,browser){
  if(process.platform!=='win32'){await server.kill();await browser.close();return;}
@@ -30,7 +30,7 @@ async function createHarness(options={}) {
  const origin=options.origin??'http://127.0.0.1:8789';
  const baseURL=origin+prefix;
  const dir=path.join(CACHE,'browser',crypto.randomUUID()); fs.mkdirSync(dir,{recursive:true});
- process.env.TEMP=path.join(CACHE,'tmp');process.env.TMP=process.env.TEMP;
+
  const browserServer=await playwright().chromium.launchServer({channel:'msedge',headless:true,downloadsPath:dir});
  const browser=await playwright().chromium.connect(browserServer.wsEndpoint());
  const context=await browser.newContext({acceptDownloads:true,viewport:options.viewport??{width:1440,height:1000}});
