@@ -59,11 +59,26 @@ impl I18n {
     }
 
     pub fn t_with(&self, key: &str, lang: Language, params: &[(&str, &str)]) -> String {
-        let mut result = self.t(key, lang);
-        for (k, v) in params {
-            result = result.replace(&format!("{{{k}}}"), v);
+        // Parse only the template. A value can itself contain a placeholder.
+        let template = self.t(key, lang);
+        let mut output = String::with_capacity(template.len());
+        let mut remaining = template.as_str();
+        while let Some((before, tail)) = remaining.split_once('{') {
+            let Some((name, after)) = tail.split_once('}') else {
+                break;
+            };
+            output.push_str(before);
+            if let Some((_, value)) = params.iter().find(|(param, _)| *param == name) {
+                output.push_str(value);
+            } else {
+                output.push('{');
+                output.push_str(name);
+                output.push('}');
+            }
+            remaining = after;
         }
-        result
+        output.push_str(remaining);
+        output
     }
 
     fn load_en() -> HashMap<String, String> {
@@ -2816,35 +2831,87 @@ pub fn current_language() -> Language {
         .unwrap_or(Language::En)
 }
 
-/// Translate UI copy, without touching business values or rebuilding controls.
+/// Some widgets still supply literal English captions. Index these once,
+/// retaining only unambiguous translations. Explicit UI copy wins over
+/// inferred captions. Context-sensitive text should use a message key.
+fn caption_index(i18n: &I18n) -> HashMap<String, String> {
+    let mut captions = HashMap::new();
+    let zh = &i18n.translations[&Language::ZhCn];
+    for (key, english) in &i18n.translations[&Language::En] {
+        if let Some(translated) = zh.get(key) {
+            captions
+                .entry(english.to_ascii_lowercase())
+                .and_modify(|existing: &mut Option<&String>| {
+                    if *existing != Some(translated) {
+                        *existing = None;
+                    }
+                })
+                .or_insert(Some(translated));
+        }
+    }
+    captions
+        .into_iter()
+        .filter_map(|(k, v)| v.cloned().map(|v| (k, v)))
+        .collect()
+}
+
+thread_local! {
+    static CAPTIONS: HashMap<String, String> = I18N.with(caption_index);
+    static EXTRA: HashMap<String, String> = serde_json::from_str(
+        include_str!("../../locales/zh-CN.json")
+    ).expect("valid application translations");
+}
+
+/// Never split a runtime value on punctuation to guess which pieces are labels.
 pub fn translate_text(value: &str, language: Language) -> String {
     if language == Language::En {
         return value.to_owned();
     }
-    I18N.with(|i| {
-        let en = i.translations.get(&Language::En).unwrap();
-        let zh = i.translations.get(&Language::ZhCn).unwrap();
-        if let Some((key, _)) = en.iter().find(|(_, v)| v.eq_ignore_ascii_case(value)) {
-            return zh.get(key).cloned().unwrap_or_else(|| value.into());
-        }
-        EXTRA.with(|extra| {
-            if let Some(text) = extra.get(value) {
-                return text.clone();
-            }
-            if value.contains(" · ") {
-                return value
-                    .split(" · ")
-                    .map(|part| extra.get(part).cloned().unwrap_or_else(|| part.into()))
-                    .collect::<Vec<_>>()
-                    .join(" · ");
-            }
-            if let Some((caption, data)) = value.split_once(": ") {
-                if let Some(text) = extra.get(caption) {
-                    return format!("{text}: {data}");
-                }
-            }
-            value.into()
-        })
-    })
+    EXTRA
+        .with(|extra| extra.get(value).cloned())
+        .or_else(|| CAPTIONS.with(|map| map.get(&value.to_ascii_lowercase()).cloned()))
+        .unwrap_or_else(|| value.to_owned())
 }
-thread_local! {static EXTRA:HashMap<String,String>=serde_json::from_str(include_str!("../../locales/zh-CN.json")).expect("valid application translations");}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exact_captions_translate_but_business_values_stay_intact() {
+        assert_eq!(translate_text("Sign in", Language::ZhCn), "登录");
+        assert_eq!(translate_text("Sign in", Language::En), "Sign in");
+        for data in ["Sign in · example.org", "Notifications: Sign in"] {
+            assert_eq!(translate_text(data, Language::ZhCn), data);
+        }
+    }
+
+    #[test]
+    fn parameter_values_are_not_reinterpreted() {
+        assert_eq!(
+            I18n::new().t_with(
+                "auth.welcome",
+                Language::En,
+                &[("name", "{other}"), ("other", "x")]
+            ),
+            "Welcome to {other}"
+        );
+    }
+
+    #[test]
+    fn conflicting_captions_require_an_explicit_key() {
+        let mut i18n = I18n::new();
+        for (key, translated) in [("first", "甲"), ("second", "乙")] {
+            i18n.translations
+                .get_mut(&Language::En)
+                .unwrap()
+                .insert(key.into(), "Duplicate".into());
+            i18n.translations
+                .get_mut(&Language::ZhCn)
+                .unwrap()
+                .insert(key.into(), translated.into());
+        }
+        assert!(!caption_index(&i18n).contains_key("duplicate"));
+        assert_eq!(i18n.t("second", Language::ZhCn), "乙");
+    }
+}
