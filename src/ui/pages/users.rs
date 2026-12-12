@@ -561,20 +561,58 @@ fn list(scope: &glory::ui::Scope) -> glory::ui::View {
                 export_panel(&scope_for_export),
             ),
         ));
+    #[derive(Copy, Clone)]
+    enum BulkAction {
+        Deactivate,
+        Reactivate,
+        Erase,
+        DeleteDevices,
+        GrantAdmin,
+    }
+    use BulkAction::*;
     for (title, kind) in [
-        ("Deactivate selected", 0),
-        ("Reactivate selected", 1),
-        ("Erase selected", 2),
-        ("Delete selected users' devices", 3),
-        ("Grant administrator to selected", 4),
+        ("Deactivate selected", Deactivate),
+        ("Reactivate selected", Reactivate),
+        ("Erase selected", Erase),
+        ("Delete selected users' devices", DeleteDevices),
+        ("Grant administrator to selected", GrantAdmin),
     ] {
-        out=out.fill(operation(scope,title,busy,message,Some("Apply this operation to all selected users? Erasure and device removal cannot be undone."),move||{let ids=selection.get();async move {
-            if ids.is_empty(){return Err(HttpError::message("Select at least one user"));}
-            let mut succeeded=0;let mut errors=Vec::new();
-            for id in ids {let result=match kind {0|2=>api::deactivate_account(&id,kind==2).await.map(|_|()),1=>api::reactivate_account(&id).await.map(|_|()),3=>delete_devices_exact(&id).await,_=>grant_admin(&id).await};match result {Ok(())=>succeeded+=1,Err(e)=>errors.push(format!("{id}: {e}"))}}
-            match api::get_users(page.get(),size.get(),&order.get(),if descending.get(){"DESC"}else{"ASC"},&applied_search.get()).await {Ok(data)=>{write(total,data.total);write(rows,data.data);write(selection,vec![]);},Err(e)=>errors.push(format!("refresh: {e}"))}
-            if errors.is_empty(){Ok(format!("Applied to {succeeded} users. List refreshed."))}else{Err(HttpError::message(format!("Applied to {succeeded}; {} failed: {}",errors.len(),errors.join("; "))))}
-        }}).class(selection.map(|ids|if ids.is_empty(){"bulk-hidden".into()}else{"bulk-action".into()})));
+        out = out.fill(operation(scope, title, busy, message, Some("Apply this operation to all selected users? Erasure and device removal cannot be undone."), move || {
+            let ids = selection.get();
+            async move {
+                if ids.is_empty() {
+                    return Err(HttpError::message("Select at least one user"));
+                }
+                let mut succeeded = 0;
+                let mut errors = Vec::new();
+                for id in ids {
+                    let result = match kind {
+                        Deactivate | Erase => api::deactivate_account(&id, matches!(kind, Erase)).await.map(|_| ()),
+                        Reactivate => api::reactivate_account(&id).await.map(|_| ()),
+                        DeleteDevices => api::delete_all_user_devices(&id).await.map(|_| ()),
+                        GrantAdmin => grant_admin(&id).await,
+                    };
+                    match result {
+                        Ok(()) => succeeded += 1,
+                        Err(e) => errors.push(format!("{id}: {e}")),
+                    }
+                }
+                let failed = errors.len();
+                match api::get_users(page.get(), size.get(), &order.get(), if descending.get() { "DESC" } else { "ASC" }, &applied_search.get()).await {
+                    Ok(data) => {
+                        write(total, data.total);
+                        write(rows, data.data);
+                        write(selection, vec![]);
+                    }
+                    Err(e) => errors.push(format!("refresh: {e}")),
+                }
+                if errors.is_empty() {
+                    Ok(format!("Applied to {succeeded} users. List refreshed."))
+                } else {
+                    Err(HttpError::message(format!("Applied to {succeeded}; {failed} failed: {}", errors.join("; "))))
+                }
+            }
+        }).class(selection.map(|ids| if ids.is_empty() { "bulk-hidden".into() } else { "bulk-action".into() })));
     }
     out.fill((
         w::action("Select all users on this page", move || {
@@ -594,18 +632,6 @@ fn list(scope: &glory::ui::Scope) -> glory::ui::View {
             },
         )),
     ))
-}
-async fn delete_devices_exact(id: &str) -> Result<(), HttpError> {
-    // Delete the first page repeatedly so removals never shift an unseen page.
-    loop {
-        let result = api::get_user_devices(id, 1, 100).await?;
-        if result.data.is_empty() {
-            return Ok(());
-        }
-        for device in result.data {
-            api::delete_user_device(id, &device.id).await?;
-        }
-    }
 }
 fn password_strength(password: &str) -> &'static str {
     let upper = password.chars().any(|c| c.is_ascii_uppercase());
@@ -1405,7 +1431,7 @@ fn devices_panel(
             move || {
                 let id = id.clone();
                 async move {
-                    delete_devices_exact(&id).await?;
+                    api::delete_all_user_devices(&id).await?;
                     write(rows, Vec::new());
                     write(total, 0);
                     Ok("All devices deleted".into())
@@ -1809,10 +1835,9 @@ fn export_panel(scope: &glory::ui::Scope) -> glory::ui::View {
             message,
             None,
             move || async move {
-                let users = api::get_all_users_for_export("name", "ASC").await?;
                 let mut output =
                     String::from("user_id,displayname,admin,deactivated,creation_ts\r\n");
-                for row in &users {
+                let count = api::export_users(|row| {
                     output.push_str(&format!(
                         "{},{},{},{},{}\r\n",
                         csv_cell(&row.id),
@@ -1821,9 +1846,10 @@ fn export_panel(scope: &glory::ui::Scope) -> glory::ui::View {
                         row.user.deactivated,
                         row.creation_ts_ms
                     ));
-                }
+                })
+                .await?;
                 w::download_text("users_export.csv", &output, "text/csv;charset=utf-8")?;
-                Ok(format!("Exported {} users", users.len()))
+                Ok(format!("Exported {count} users"))
             },
         ),
     ))
