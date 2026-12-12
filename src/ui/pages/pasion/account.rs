@@ -5,34 +5,129 @@ fn own_username() -> Option<String> {
     Some(mxid.strip_prefix('@')?.split(':').next()?.to_string())
 }
 
+/// One server page per account section. Keep only cursor history, never
+/// duplicate the server's dataset in a local pagination window.
+struct Pages<T: 'static> {
+    list: AccountList,
+    rows: Cage<Vec<T>>,
+    cursors: Cage<Vec<String>>,
+    next: Cage<Option<String>>,
+}
+
+impl<T> Copy for Pages<T> {}
+impl<T> Clone for Pages<T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T: serde::de::DeserializeOwned + Clone + 'static> Pages<T> {
+    fn new(scope: &Scope, list: AccountList) -> Self {
+        Self {
+            list,
+            rows: scope.cage(Vec::new()),
+            cursors: scope.cage(Vec::new()),
+            next: scope.cage(None),
+        }
+    }
+
+    async fn load(self, id: &str, mut cursors: Vec<String>) -> Result<(), HttpError> {
+        loop {
+            let page: PasionPage<T> = self
+                .list
+                .fetch(id, cursors.last().map(String::as_str))
+                .await?;
+            if page.data.is_empty() && cursors.pop().is_some() {
+                continue;
+            }
+            if page
+                .next_cursor
+                .as_ref()
+                .is_some_and(|next| cursors.contains(next))
+            {
+                return Err(HttpError::message("Pasion returned a repeated page cursor"));
+            }
+            let _ = self.rows.try_revise(|slot| *slot = page.data);
+            let _ = self.next.try_revise(|slot| *slot = page.next_cursor);
+            let _ = self.cursors.try_revise(|slot| *slot = cursors);
+            return Ok(());
+        }
+    }
+
+    fn controls(
+        self,
+        scope: &Scope,
+        id: &str,
+        label: &str,
+        busy: Cage<bool>,
+        message: Cage<String>,
+    ) -> View {
+        let button = |title: String, forward: bool| {
+            let s = scope.clone();
+            let id = id.to_owned();
+            action(&title, move || {
+                if busy.get() {
+                    return;
+                }
+                let mut cursors = self.cursors.get();
+                if forward {
+                    let Some(after) = self.next.get() else {
+                        return;
+                    };
+                    cursors.push(after);
+                } else if cursors.pop().is_none() {
+                    return;
+                }
+                let id = id.clone();
+                load_quiet(&s, busy, message, async move {
+                    self.load(&id, cursors).await?;
+                    Ok("Page loaded".into())
+                });
+            })
+        };
+        view().fill((
+            button(format!("Previous {label}"), false).enabled(self.cursors.map(|c| !c.is_empty())),
+            text().content(self.cursors.map(|c| format!("Page {}", c.len() + 1))),
+            button(format!("Next {label}"), true).enabled(self.next.map(|n| n.is_some())),
+        ))
+    }
+
+    async fn refresh_after_write(self, id: &str, message: String) -> Result<String, HttpError> {
+        let cursors = self.cursors.try_get().unwrap_or_default();
+        match self.load(id, cursors).await {
+            Ok(()) => Ok(message),
+            Err(error) => Err(HttpError::message(format!(
+                "{message}. Refresh account to update the list: {error}"
+            ))),
+        }
+    }
+}
+
 async fn reload(
     id: &str,
     user: Cage<Option<PasionUser>>,
-    emails: Cage<Vec<PasionUserEmail>>,
-    browser: Cage<Vec<PasionBrowserSession>>,
-    oauth: Cage<Vec<PasionOAuth2Session>>,
+    emails: Pages<PasionUserEmail>,
+    browser: Pages<PasionBrowserSession>,
+    oauth: Pages<PasionOAuth2Session>,
 ) -> Result<(), HttpError> {
     let u = pasion_get_user(id).await?;
     let _ = user.try_revise(|slot| *slot = Some(u));
-    let loaded = pasion_get_user_emails(Some(id)).await?;
-    let _ = emails.try_revise(|slot| *slot = loaded);
-    let loaded = pasion_get_browser_sessions(Some(id), true).await?;
-    let _ = browser.try_revise(|slot| *slot = loaded);
-    let loaded = pasion_get_active_oauth2_sessions_for_user(id).await?;
-    let _ = oauth.try_revise(|slot| *slot = loaded);
+    emails.load(id, Vec::new()).await?;
+    browser.load(id, Vec::new()).await?;
+    oauth.load(id, Vec::new()).await?;
     Ok(())
 }
 
 pub(super) fn render(scope: &Scope, id: String) -> View {
     let user = scope.cage(None::<PasionUser>);
-    let emails = scope.cage(Vec::<PasionUserEmail>::new());
-    let browser = scope.cage(Vec::<PasionBrowserSession>::new());
-    let oauth = scope.cage(Vec::<PasionOAuth2Session>::new());
-    let (visible_emails, email_pages) = collection_window(scope, emails, "emails");
-    let (visible_browser, browser_pages) = collection_window(scope, browser, "browser sessions");
-    let (visible_oauth, oauth_pages) = collection_window(scope, oauth, "client sessions");
+    let emails = Pages::<PasionUserEmail>::new(scope, AccountList::Emails);
+    let browser = Pages::<PasionBrowserSession>::new(scope, AccountList::BrowserSessions);
+    let oauth = Pages::<PasionOAuth2Session>::new(scope, AccountList::ClientSessions);
     let busy = scope.cage(false);
     let message = scope.cage(String::new());
+    let email_pages = emails.controls(scope, &id, "emails", busy, message);
+    let browser_pages = browser.controls(scope, &id, "browser sessions", busy, message);
+    let oauth_pages = oauth.controls(scope, &id, "client sessions", busy, message);
     let (name, name_input) = field(scope, "Display name");
     let (locale, locale_input) = field(scope, "Preferred locale");
     let (avatar, avatar_input) = field(scope, "Avatar URL");
@@ -154,20 +249,15 @@ pub(super) fn render(scope: &Scope, id: String) -> View {
             let end = end_sessions.get();
             submit(&s, busy, message, async move {
                 required(pw.clone(), "Password")?;
-                pasion_set_password(&id, &pw, skip).await?;
+                let count = pasion_reset_password(&id, &pw, skip, end).await?;
                 let _ = password.try_revise(|slot| *slot = String::new());
                 if end {
-                    if let Err(e) = pasion_risk_action(
-                        &id,
-                        "terminate_sessions",
-                        Some("password reset by admin"),
-                    )
-                    .await
-                    {
-                        return Ok(format!("Password changed; ending sessions failed: {e}"));
-                    }
-                    let loaded = pasion_get_browser_sessions(Some(&id), true).await?;
-                    let _ = browser.try_revise(|slot| *slot = loaded);
+                    return browser
+                        .refresh_after_write(
+                            &id,
+                            format!("Password changed. {count} browser sessions terminated"),
+                        )
+                        .await;
                 }
                 Ok("Password changed".into())
             });
@@ -179,10 +269,6 @@ pub(super) fn render(scope: &Scope, id: String) -> View {
     for (title, risk) in [
         ("Terminate browser sessions", "terminate_sessions"),
         ("Risk: lock account", "lock"),
-        (
-            "Require password reset (locks account)",
-            "force_password_reset",
-        ),
     ] {
         let s = scope.clone();
         let uid = id.clone();
@@ -223,6 +309,7 @@ pub(super) fn render(scope: &Scope, id: String) -> View {
     let s = scope.clone();
     let uid = id.clone();
     let es = scope.clone();
+    let es_user = id.clone();
     let email_section = view().name("Account emails").fill((
         label("Email addresses"),
         email_input.purpose(Purpose::Email),
@@ -235,20 +322,20 @@ pub(super) fn render(scope: &Scope, id: String) -> View {
                     return Err(HttpError::message("Enter a valid email address"));
                 }
                 pasion_add_user_email(&id, &address).await?;
-                let loaded = pasion_get_user_emails(Some(&id)).await?;
-                let _ = emails.try_revise(|slot| *slot = loaded);
                 let _ = email.try_revise(|slot| *slot = String::new());
+                emails.load(&id, Vec::new()).await?;
                 Ok("Email added".into())
             });
         }),
         email_pages,
         each(
-            visible_emails,
+            emails.rows,
             |e| e.id.clone(),
             move |e, _| {
                 let id = e.get().id;
 
                 let s = es.clone();
+                let user_id = es_user.clone();
 
                 view().fill((
                     text().content(e.map(|e| {
@@ -268,10 +355,12 @@ pub(super) fn render(scope: &Scope, id: String) -> View {
                             return;
                         }
                         let id = id.clone();
+                        let user_id = user_id.clone();
                         submit(&s, busy, message, async move {
                             pasion_delete_user_email(&id).await?;
-                            let _ = emails.try_revise(|rows| rows.retain(|row| row.id != id));
-                            Ok("Email removed".into())
+                            emails
+                                .refresh_after_write(&user_id, "Email removed".into())
+                                .await
                         });
                     }),
                 ))
@@ -279,15 +368,18 @@ pub(super) fn render(scope: &Scope, id: String) -> View {
         ),
     ));
     let bs = scope.clone();
+    let bs_user = id.clone();
     let os = scope.clone();
+    let os_user = id.clone();
     let sessions = view().name("Account sessions").fill((
         label("Active browser sessions"),
         browser_pages,
         each(
-            visible_browser,
+            browser.rows,
             |r| r.id.clone(),
             move |r, _| {
                 let s = bs.clone();
+                let user_id = bs_user.clone();
                 let id = r.get().id;
                 view().fill((
                     text().content(r.map(|r| {
@@ -305,10 +397,12 @@ pub(super) fn render(scope: &Scope, id: String) -> View {
                             return;
                         }
                         let id = id.clone();
+                        let user_id = user_id.clone();
                         submit(&s, busy, message, async move {
                             pasion_finish_browser_session(&id).await?;
-                            let _ = browser.try_revise(|rows| rows.retain(|row| row.id != id));
-                            Ok("Browser session ended".into())
+                            browser
+                                .refresh_after_write(&user_id, "Browser session ended".into())
+                                .await
                         });
                     }),
                 ))
@@ -317,10 +411,11 @@ pub(super) fn render(scope: &Scope, id: String) -> View {
         label("Active OAuth2 client sessions"),
         oauth_pages,
         each(
-            visible_oauth,
+            oauth.rows,
             |r| r.id.clone(),
             move |r, _| {
                 let s = os.clone();
+                let user_id = os_user.clone();
                 let id = r.get().id;
                 view().fill((
                     text().content(r.map(|r| {
@@ -337,10 +432,12 @@ pub(super) fn render(scope: &Scope, id: String) -> View {
                             return;
                         }
                         let id = id.clone();
+                        let user_id = user_id.clone();
                         submit(&s, busy, message, async move {
                             pasion_finish_oauth2_session(&id).await?;
-                            let _ = oauth.try_revise(|rows| rows.retain(|row| row.id != id));
-                            Ok("Client session ended".into())
+                            oauth
+                                .refresh_after_write(&user_id, "Client session ended".into())
+                                .await
                         });
                     }),
                 ))
