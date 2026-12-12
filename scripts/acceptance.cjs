@@ -1,10 +1,11 @@
+const { localBuildPath } = require("./local-build-paths.cjs");
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 const {spawn,spawnSync}=require('node:child_process'),crypto=require('node:crypto');
-const root=process.env.PADMIN_ACCEPTANCE_SOURCE_ROOT?path.resolve(process.env.PADMIN_ACCEPTANCE_SOURCE_ROOT):path.resolve(__dirname,'..'),cache='D:/BuildCache/meldry-visual-20261025/padmin';
+const root=process.env.PADMIN_ACCEPTANCE_SOURCE_ROOT?path.resolve(process.env.PADMIN_ACCEPTANCE_SOURCE_ROOT):path.resolve(__dirname,'..'),cache=localBuildPath('meldry-visual-20261025/padmin');
 const real=process.argv.includes('--real');
-const runtime=fs.existsSync(cache+'/runtime/node_modules/playwright')?cache+'/runtime':'D:/BuildCache/glory-dependencies/browser';
-const env={...process.env,TEMP:cache+'/tmp',TMP:cache+'/tmp',PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD:'1',PADMIN_PLAYWRIGHT:process.env.PADMIN_PLAYWRIGHT||runtime+'/node_modules/playwright'};
-fs.mkdirSync(env.TEMP,{recursive:true});
+const runtime=fs.existsSync(cache+'/runtime/node_modules/playwright')?cache+'/runtime':root;
+const env={...process.env,PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD:'1',PADMIN_PLAYWRIGHT:process.env.PADMIN_PLAYWRIGHT||runtime+'/node_modules/playwright'};
+fs.mkdirSync(cache,{recursive:true});
 const suites=real?['real-backend-acceptance.cjs','browser-real-matrix.cjs','browser-real-domains.cjs','browser-real-operations.cjs','browser-real-stack.cjs','browser-real-source.cjs']:['browser-fixture.cjs','browser-auth.cjs','browser-shell.cjs','browser-source-behaviors.cjs','browser-domains.cjs','browser-domains-writes.cjs','browser-rooms-writes.cjs','browser-operations.cjs'];
 const base=real?(env.PADMIN_REAL_URL||'http://127.0.0.1:28789'):'http://127.0.0.1:8789';
 function run(file){return new Promise(resolve=>{const child=spawn(process.execPath,[path.join(__dirname,file)],{cwd:root,env,stdio:'inherit',windowsHide:true});child.once('error',e=>resolve({exit_code:-1,error:e.message}));child.once('exit',code=>resolve({exit_code:code??-1}));});}
@@ -17,7 +18,6 @@ const evidence={
 };
 const delay=ms=>new Promise(r=>setTimeout(r,ms));
 (async()=>{
- assert.ok(fs.existsSync(env.PADMIN_PLAYWRIGHT),'Install Playwright under D:/BuildCache/padmin-glory/runtime, or set PADMIN_PLAYWRIGHT');
  const wasmPath=cache+'/dist/pkg/padmin_bg.wasm';assert.ok(fs.existsSync(wasmPath),'Build actual WASM with python scripts/glory.py build --dev before acceptance');
  const info=JSON.parse(fs.readFileSync(cache+'/dist/build-info.json','utf8'));
  const fingerprint=spawnSync('python',[path.join(root,'scripts/glory.py'),'fingerprint'],{cwd:root,env,encoding:'utf8',windowsHide:true});

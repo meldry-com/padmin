@@ -5,11 +5,20 @@ param(
     [string]$PalpoImage = 'complement-palpo:pr517-ack'
 )
 $ErrorActionPreference = 'Stop'
-$stack = 'D:/BuildCache/meldry-visual-20261025/padmin/real-stack'
-$env:TEMP = 'D:/BuildCache/meldry-visual-20261025/padmin/tmp'
-$env:TMP = $env:TEMP
-New-Item -ItemType Directory -Force $stack,$env:TEMP | Out-Null
-$pasion = Join-Path $PasionRoot 'target/debug/pasion.exe'
+$verification = & python -B "$PSScriptRoot/local_build_paths.py"
+if ($LASTEXITCODE -ne 0 -or !$verification) { throw 'Cannot resolve verification root' }
+$stack = "$verification/real-stack"
+
+New-Item -ItemType Directory -Force $stack | Out-Null
+$env:PADMIN_ACCEPTANCE_STACK = $stack
+Push-Location -LiteralPath $PasionRoot
+try {
+    $pasionTarget = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).target_directory
+    if ($LASTEXITCODE -ne 0 -or !$pasionTarget) { throw 'Cannot resolve Pasion target' }
+} finally {
+    Pop-Location
+}
+$pasion = Join-Path $pasionTarget 'debug/pasion.exe'
 if (!(Test-Path -LiteralPath $pasion)) { throw "Missing existing Pasion binary: $pasion" }
 docker image inspect $PalpoImage *> $null
 if ($LASTEXITCODE -ne 0) { throw 'Palpo image must already exist; this script never pulls/builds images.' }
@@ -35,7 +44,7 @@ $env:PADMIN_ACCEPTANCE_PASION_ROOT = $PasionRoot
 @'
 from pathlib import Path
 import os,re
-p=Path('D:/BuildCache/meldry-visual-20261025/padmin/real-stack')
+p=Path(os.environ["PADMIN_ACCEPTANCE_STACK"])
 s=(p/'generated.yaml').read_text()
 s=s.replace('uri: postgresql://','uri: postgresql://padmin_test@127.0.0.1:25432/pasion').replace('http://[::]:7080/','http://127.0.0.1:27080/').replace("address: '[::]:7080'","address: '127.0.0.1:27080'")
 s=s.replace('    - name: assets','    - name: adminapi\n    - name: assets\n      path: '+os.environ['PADMIN_ACCEPTANCE_PASION_ROOT']+'/dist')
