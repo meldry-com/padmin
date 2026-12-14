@@ -1019,6 +1019,59 @@ fn configured_url(value: String) -> Result<String, HttpError> {
     }
     Ok(value.trim_end_matches('/').into())
 }
+#[derive(Debug)]
+enum StatusSource {
+    Sidecar(ServerStatusResponse),
+    Basic(String),
+}
+
+fn sidecar_status(
+    result: Result<ServerStatusResponse, HttpError>,
+) -> Result<StatusSource, HttpError> {
+    match result {
+        Ok(status) => Ok(StatusSource::Sidecar(status)),
+        Err(mut e) if e.status == 404 => {
+            e.message =
+                "Sidecar /status was not found (404). Check the sidecar URL and proxy route."
+                    .into();
+            Ok(StatusSource::Basic(e.to_string()))
+        }
+        Err(e) => Err(e),
+    }
+}
+
+#[test]
+fn missing_sidecar_preserves_reference_and_other_failures() {
+    let mut missing = HttpError::from_status(404, "M_UNRECOGNIZED");
+    missing.request_id = Some("fixture".into());
+    let StatusSource::Basic(error) = sidecar_status(Err(missing)).unwrap() else {
+        panic!("expected basic status")
+    };
+    assert!(error.contains("Sidecar /status"));
+    assert!(error.contains("ref: fixture"));
+    for status in [401, 403, 503, 0] {
+        let error = sidecar_status(Err(HttpError::from_status(status, "original"))).unwrap_err();
+        assert_eq!(error.status, status);
+        assert_eq!(error.message, "original");
+    }
+    assert!(matches!(
+        sidecar_status(Ok(ServerStatusResponse::default())),
+        Ok(StatusSource::Sidecar(_))
+    ));
+}
+
+async fn basic_server_status(reason: &str) -> Result<String, HttpError> {
+    let version = api::server_info::get_server_version()
+        .await
+        .map_err(|mut e| {
+            e.message = format!("{reason} Palpo version check failed: {}", e.message);
+            e
+        })?;
+    Ok(format!(
+        "Palpo version: {version}. {reason} Component health and maintenance status are unavailable."
+    ))
+}
+
 fn server_status(scope: &Scope) -> View {
     let (url, url_input) = sidecar(scope);
     let busy = scope.cage(false);
@@ -1029,8 +1082,16 @@ fn server_status(scope: &Scope) -> View {
     let reload: Rc<dyn Fn()> = Rc::new(move || {
         let url = url.get();
         load_quiet(&s, busy, message, async move {
+            detail.revise(|v| v.clear());
+            help.revise(|v| v.clear());
+            if url.trim().is_empty() {
+                return basic_server_status("No admin sidecar configured.").await;
+            }
             let url = configured_url(url)?;
-            let status = api::palpo_admin::get_server_status(&url).await?;
+            let status = match sidecar_status(api::palpo_admin::get_server_status(&url).await)? {
+                StatusSource::Sidecar(status) => status,
+                StatusSource::Basic(reason) => return basic_server_status(&reason).await,
+            };
             let process = api::palpo_admin::get_server_running_process(&url).await;
             let mut lines = vec![format!(
                 "Host: {} · Healthy: {} · Maintenance: {}",
@@ -1077,9 +1138,7 @@ fn server_status(scope: &Scope) -> View {
             Ok("Server status refreshed".into())
         });
     });
-    if !url.get().is_empty() {
-        reload();
-    }
+    reload();
     page("Server status")
         .fill(label("Palpo admin sidecar URL"))
         .fill(url_input)
