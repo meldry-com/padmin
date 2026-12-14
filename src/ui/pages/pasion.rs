@@ -213,6 +213,7 @@ fn accounts(scope: &Scope) -> View {
     let writing = scope.cage(false);
     let s = scope.clone();
     let create_open = scope.cage(false);
+    let incomplete_account = scope.cage(String::new());
     let table_data = data.map(|rows| vec![rows.clone()]);
     page("Local Accounts")
         .class("page list-page accounts-list")
@@ -341,6 +342,11 @@ fn accounts(scope: &Scope) -> View {
                 }),
             )),
             status(message),
+            when(incomplete_account.map(|id| !id.is_empty()), move || {
+                action("Open created account to finish setup", move || {
+                    crate::ui::navigate(&account_path(&incomplete_account.get()));
+                })
+            }),
             text().content(total),
             view().class("list-pagination").fill((
                 action("Previous", move || {
@@ -412,8 +418,10 @@ fn accounts(scope: &Scope) -> View {
                                 crate::ui::navigate(&account_path(&u.id));
                                 format!("Account {} created", u.username)
                             } else {
+                                let _ = incomplete_account.try_revise(|id| *id = u.id.clone());
+                                let _ = create_open.try_revise(|open| *open = false);
                                 format!(
-                                    "Account {} created; follow-up failed: {}",
+                                    "Account {} created. Finish setup on the account page. {}",
                                     u.username,
                                     errors.join("; ")
                                 )

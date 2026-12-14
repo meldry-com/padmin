@@ -15,6 +15,58 @@ fn check(name: &str, endpoint: &str, outcome: impl Into<String>) -> Diagnostic {
         outcome: outcome.into(),
     }
 }
+fn registration_summary(config: &serde_json::Value, delegated: bool) -> String {
+    let mode = match config["registration_mode"].as_str() {
+        Some("closed") => "Closed to self-registration. Administrators can create accounts.",
+        Some("open") => "Open subject to the enabled sign-up methods.",
+        _ => "No global policy reported. Check individual sign-up methods.",
+    };
+    let fields: &[&str] = if delegated {
+        &[
+            "password_registration_enabled",
+            "registration_token_required",
+        ]
+    } else {
+        &[
+            "local_registration_enabled",
+            "guest_registration_enabled",
+            "oidc_registration_enabled",
+            "jwt_registration_enabled",
+            "token_required",
+        ]
+    };
+    let mut lines = vec![mode.to_string()];
+    for key in fields {
+        if let Some(flag) = config[key].as_bool() {
+            lines.push(format!("{} = {flag}", key.replace('_', " ")));
+        }
+    }
+    lines.push(
+        if delegated {
+            "Manage registration in workspace settings or Pasion account configuration."
+        } else {
+            "Manage registration in palpo.toml."
+        }
+        .into(),
+    );
+    lines.join("\n")
+}
+
+#[test]
+fn registration_policy_handles_legacy_and_closed_servers() {
+    use serde_json::json;
+    let legacy = registration_summary(&json!({"password_registration_enabled":false}), true);
+    assert!(legacy.contains("No global policy"));
+    assert!(legacy.contains("password registration enabled = false"));
+    let closed = registration_summary(
+        &json!({"registration_mode":"closed","registration_token":"secret"}),
+        false,
+    );
+    assert!(closed.contains("Closed to self-registration"));
+    assert!(!closed.contains("secret"));
+    assert!(closed.contains("palpo.toml"));
+}
+
 pub async fn discover() -> Vec<Diagnostic> {
     let mut out = Vec::new();
     out.push(check(
@@ -85,7 +137,30 @@ pub async fn discover() -> Vec<Diagnostic> {
             e.to_string(),
         )),
     }
-    out.push(check(
+    let path = "/_palpo/admin/v1/registration-policy";
+    let policy = match super::client::build_url(path, &[]) {
+        Ok(url) => super::client::api_client::<serde_json::Value>(&url, "GET", None).await,
+        Err(error) => Err(error),
+    };
+    let authority = policy.as_ref().ok().and_then(|v| v["authority"].as_str());
+    if authority == Some("palpo") {
+        if let Ok(config) = &policy {
+            out.push(check(
+                "Palpo registration policy",
+                path,
+                registration_summary(config, false),
+            ));
+        }
+        return out;
+    }
+    if let Err(error) = &policy {
+        out.push(check(
+            "Palpo registration policy",
+            path,
+            format!("Policy unavailable on this server. {error}"),
+        ));
+    }
+    let site = check(
         "Pasion site configuration",
         "/api/admin/v1/site-config",
         match crate::api::pasion::pasion_get_site_config().await {
@@ -94,6 +169,11 @@ pub async fn discover() -> Vec<Diagnostic> {
                     .get("data")
                     .and_then(|v| v.get("attributes"))
                     .unwrap_or(&value);
+                out.push(check(
+                    "Pasion registration policy",
+                    "/api/admin/v1/site-config",
+                    registration_summary(config, true),
+                ));
                 let fields = [
                     "issuer",
                     "server_name",
@@ -113,7 +193,8 @@ pub async fn discover() -> Vec<Diagnostic> {
             }
             Err(error) => error.to_string(),
         },
-    ));
+    );
+    out.push(site);
     out
 }
 pub async fn probe() -> Vec<Diagnostic> {
