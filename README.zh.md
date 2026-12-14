@@ -52,7 +52,7 @@ python scripts/glory.py build
 
 ### 拉取预构建镜像
 
-每次发布 GitHub Release 后，CI 会自动构建并推送多架构镜像（`linux/amd64`、`linux/arm64`）到 **Docker Hub** 与 **GHCR**：
+每次推送 `v*` Git 标签或发布 GitHub Release 后，CI 会自动构建并推送多架构镜像（`linux/amd64`、`linux/arm64`）到 **Docker Hub** 与 **GHCR**：
 
 ```bash
 # Docker Hub（正式版本部署推荐）
@@ -84,20 +84,20 @@ docker pull ghcr.io/meldry-com/padmin@sha256:<digest>
 
 | 触发事件 | 发布仓库 | 生成标签 | 是否更新 `latest` |
 | --- | --- | --- | --- |
-| 正式稳定版 GitHub Release `0.x`（例如 `v0.2.0`） | Docker Hub + GHCR | `0.2.0`、`0.2`、`sha-<short>`、`latest` | 是（仅当为最高且标记 Latest 的正式版） |
-| 正式稳定版 GitHub Release `>= 1.0`（例如 `v1.2.0`） | Docker Hub + GHCR | `1.2.0`、`1.2`、`1`、`sha-<short>`、`latest` | 是（仅当为最高且标记 Latest 的正式版） |
+| 正式稳定版 `v*` 标签推送或 GitHub Release `0.x`（例如 `v0.2.0`） | Docker Hub + GHCR | `0.2.0`、`0.2`、`sha-<short>`、`latest` | 是（仅当为最高正式版） |
+| 正式稳定版 `v*` 标签推送或 GitHub Release `>= 1.0`（例如 `v1.2.0`） | Docker Hub + GHCR | `1.2.0`、`1.2`、`1`、`sha-<short>`、`latest` | 是（仅当为最高正式版） |
 | 旧分支补丁发布（例如已有 `v1.2.0` 后发 `v1.1.1`） | Docker Hub + GHCR | `1.1.1`、`1.1`、`sha-<short>` | 否（绝不回退 `1` 或 `latest`） |
-| 预发布版 Release（例如 `v0.2.0-rc.1` 或标记为 pre-release） | Docker Hub + GHCR | `0.2.0-rc.1`、`sha-<short>` | 否 |
+| 预发布版标签或 Release（例如 `v0.2.0-rc.1` 或标记为 pre-release） | Docker Hub + GHCR | `0.2.0-rc.1`、`sha-<short>` | 否 |
 | `main` 分支 push（开发快照） | 仅 GHCR | `edge`、`main`、`sha-<short>` | 否 |
 
-> **注意**：镜像版本标签遵循 Docker / OCI 社区惯例去掉前导 `v`。`:latest` **仅**指向最高正式稳定版 GitHub Release。在首个正式 GitHub Release 发布前，或需要跟踪 `main` 分支开发快照时，请显式拉取 `ghcr.io/meldry-com/padmin:edge`（或 `:main`）。
+> **注意**：镜像版本标签遵循 Docker / OCI 社区惯例去掉前导 `v`。`:latest` **仅**指向最高正式稳定版 `v*` 标签 / GitHub Release。当推送 `v*` 标签与发布 GitHub Release 同时发生时，CI 会自动去重只构建一次。需要跟踪 `main` 分支开发快照时，请显式拉取 `ghcr.io/meldry-com/padmin:edge`（或 `:main`）。
 
 #### 发布可用时间与构建状态
 
-- 发布 GitHub Release 后会自动触发 [`Docker`](.github/workflows/docker.yml) 工作流，无需手工操作。
-- 镜像通常在 Release 发布后 **10–15 分钟**内可用（包含 WASM 构建、运行时冒烟测试、双架构推送与匿名拉取验证）。
-- 可在仓库 **Actions → Docker** 页面查看实时构建进度，在任务的 **Workflow Summary** 以及 GitHub Release 正文自动追加的 **Container Images** 区块中获取版本、digest 和拉取命令。
-- 如需重试同一版本发布，维护者可在 **Actions → Docker → Run workflow** 中填写已存在的 `release_tag` 手动重跑（操作幂等）。
+- 推送 `v*` Git 标签或发布 GitHub Release 后会自动触发 [`Docker`](.github/workflows/docker.yml) 工作流，无需手工操作。
+- 镜像通常在 **10–15 分钟**内可用（包含 WASM 构建、运行时冒烟测试、双架构推送与匿名拉取验证）。
+- 可在仓库 **Actions → Docker** 页面查看实时构建进度，在任务的 **Workflow Summary** 以及（若存在 GitHub Release）Release 正文自动追加的 **Container Images** 区块中获取版本、digest 和拉取命令。
+- 如需重试同一版本发布，维护者可在 **Actions → Docker → Run workflow** 中填写已存在的 `release_tag`（支持 Git 标签或 GitHub Release）手动重跑（操作幂等）。
 
 ### 本地构建
 

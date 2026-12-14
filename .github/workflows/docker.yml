@@ -6,20 +6,22 @@ on:
   push:
     branches:
       - main
+    tags:
+      - "v*"
   pull_request:
     branches:
       - main
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Existing GitHub Release tag to publish to Docker Hub and GHCR (e.g. v0.2.0). Leave empty to publish a GHCR snapshot."
+        description: "Existing Git tag or GitHub Release tag to publish to Docker Hub and GHCR (e.g. v0.1.0). Leave empty to publish a GHCR snapshot."
         required: false
         default: ""
         type: string
 
 concurrency:
   group: docker-${{ github.event_name }}-${{ github.event.release.tag_name || inputs.release_tag || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/')) }}
 
 env:
   PADMIN_REMOTE_BUILD: '1'
@@ -36,6 +38,7 @@ jobs:
     permissions:
       contents: read
     outputs:
+      skip_duplicate: ${{ steps.mode.outputs.skip_duplicate }}
       is_release: ${{ steps.mode.outputs.is_release }}
       should_push: ${{ steps.mode.outputs.should_push }}
       publish_ghcr: ${{ steps.mode.outputs.publish_ghcr }}
@@ -54,6 +57,8 @@ jobs:
         shell: bash
         env:
           EVENT_NAME: ${{ github.event_name }}
+          GITHUB_REF: ${{ github.ref }}
+          REF_NAME: ${{ github.ref_name }}
           EVENT_RELEASE_TAG: ${{ github.event.release.tag_name }}
           EVENT_RELEASE_PRERELEASE: ${{ github.event.release.prerelease }}
           INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
@@ -64,12 +69,16 @@ jobs:
         run: |
           set -euo pipefail
 
+          py_out="$(mktemp)"
+          trap 'rm -f "$py_out"' EXIT
+          skip_duplicate="false"
           is_release="false"
           should_push="false"
           publish_ghcr="false"
           publish_dockerhub="false"
           release_tag=""
           is_prerelease="false"
+          this_release_exists="false"
           checkout_ref=""
 
           if [ "$EVENT_NAME" = "release" ]; then
@@ -79,25 +88,86 @@ jobs:
             publish_dockerhub="true"
             release_tag="$EVENT_RELEASE_TAG"
             is_prerelease="${EVENT_RELEASE_PRERELEASE:-false}"
+            this_release_exists="true"
             checkout_ref="refs/tags/${release_tag}"
-          elif [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "$INPUT_RELEASE_TAG" ]; then
-            release_json="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${INPUT_RELEASE_TAG}")" || {
-              echo "::error::GitHub Release for tag '${INPUT_RELEASE_TAG}' was not found." >&2
-              exit 1
-            }
+          elif [ "$EVENT_NAME" = "push" ] && [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            release_tag="$REF_NAME"
+            sleep 3
+            release_json="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${release_tag}" 2>/dev/null || true)"
+            if [ -n "$release_json" ]; then
+              RELEASE_JSON="$release_json" python3 - <<'PY' > "$py_out"
+          from datetime import datetime, timezone
+          import json
+          import os
 
-            is_draft="$(printf '%s' "$release_json" | python3 -c 'import json, sys; print(str(bool(json.load(sys.stdin).get("draft", False))).lower())')"
-            if [ "$is_draft" = "true" ]; then
-              echo "::error::GitHub Release '${INPUT_RELEASE_TAG}' is a draft and cannot be published." >&2
+          try:
+              data = json.loads(os.environ["RELEASE_JSON"])
+          except json.JSONDecodeError:
+              data = {}
+
+          if isinstance(data, dict) and data.get("tag_name"):
+              is_draft = bool(data.get("draft", False))
+              is_pre = bool(data.get("prerelease", False))
+              recent_publish = False
+              pub_at = data.get("published_at")
+              if not is_draft and isinstance(pub_at, str) and pub_at:
+                  try:
+                      dt = datetime.fromisoformat(pub_at.replace("Z", "+00:00"))
+                      recent_publish = abs((datetime.now(timezone.utc) - dt).total_seconds()) <= 180
+                  except ValueError:
+                      recent_publish = False
+              print("rel_found=true")
+              print(f"rel_draft={str(is_draft).lower()}")
+              print(f"rel_prerelease={str(is_pre).lower()}")
+              print(f"rel_recent={str(recent_publish).lower()}")
+          else:
+              print("rel_found=false")
+              print("rel_draft=false")
+              print("rel_prerelease=false")
+              print("rel_recent=false")
+          PY
+              source "$py_out"
+              if [ "$rel_found" = "true" ] && [ "$rel_draft" != "true" ] && [ "$rel_recent" = "true" ]; then
+                echo "GitHub Release '${release_tag}' was just published simultaneously; skipping duplicate tag-push run in favor of the 'release' workflow run."
+                skip_duplicate="true"
+              elif [ "$rel_found" = "true" ] && [ "$rel_draft" != "true" ]; then
+                this_release_exists="true"
+                is_prerelease="$rel_prerelease"
+              fi
+            fi
+
+            if [ "$skip_duplicate" != "true" ]; then
+              is_release="true"
+              should_push="true"
+              publish_ghcr="true"
+              publish_dockerhub="true"
+              checkout_ref="refs/tags/${release_tag}"
+            fi
+          elif [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "$INPUT_RELEASE_TAG" ]; then
+            if ! gh api "repos/${GITHUB_REPOSITORY}/commits/refs/tags/${INPUT_RELEASE_TAG}" >/dev/null 2>&1; then
+              echo "::error::Git tag '${INPUT_RELEASE_TAG}' was not found." >&2
               exit 1
+            fi
+
+            release_tag="$INPUT_RELEASE_TAG"
+            release_json="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${INPUT_RELEASE_TAG}" 2>/dev/null || true)"
+            if [ -n "$release_json" ]; then
+              is_draft="$(printf '%s' "$release_json" | python3 -c 'import json, sys; print(str(bool(json.load(sys.stdin).get("draft", False))).lower())' 2>/dev/null || echo 'false')"
+              if [ "$is_draft" = "true" ]; then
+                echo "::error::GitHub Release '${INPUT_RELEASE_TAG}' is a draft and cannot be published." >&2
+                exit 1
+              fi
+              if printf '%s' "$release_json" | python3 -c 'import json, sys; raise SystemExit(0 if json.load(sys.stdin).get("tag_name") else 1)' 2>/dev/null; then
+                this_release_exists="true"
+                release_tag="$(printf '%s' "$release_json" | python3 -c 'import json, sys; print(json.load(sys.stdin)["tag_name"])')"
+                is_prerelease="$(printf '%s' "$release_json" | python3 -c 'import json, sys; print(str(bool(json.load(sys.stdin).get("prerelease", False))).lower())')"
+              fi
             fi
 
             is_release="true"
             should_push="true"
             publish_ghcr="true"
             publish_dockerhub="true"
-            release_tag="$(printf '%s' "$release_json" | python3 -c 'import json, sys; print(json.load(sys.stdin)["tag_name"])')"
-            is_prerelease="$(printf '%s' "$release_json" | python3 -c 'import json, sys; print(str(bool(json.load(sys.stdin).get("prerelease", False))).lower())')"
             checkout_ref="refs/tags/${release_tag}"
           elif [ "$EVENT_NAME" = "push" ] || [ "$EVENT_NAME" = "workflow_dispatch" ]; then
             should_push="true"
@@ -108,6 +178,10 @@ jobs:
             if [ -z "$release_tag" ] || ! printf '%s' "$release_tag" | grep -Eq '^[A-Za-z0-9._-]+$'; then
               echo "::error::Invalid release tag '${release_tag}'." >&2
               exit 1
+            fi
+
+            if printf '%s' "$release_tag" | grep -Eq '^v?[0-9]+\.[0-9]+\.[0-9]+-[0-9A-Za-z.-]+$'; then
+              is_prerelease="true"
             fi
 
             if [ -z "$DOCKERHUB_USERNAME" ] || [ -z "$DOCKERHUB_TOKEN" ]; then
@@ -121,19 +195,19 @@ jobs:
           is_latest_minor="false"
           has_stable_release="false"
 
-          latest_release_json=""
-          if latest_release_json="$(gh api "repos/${GITHUB_REPOSITORY}/releases/latest" 2>/dev/null)"; then
-            has_stable_release="true"
-          fi
-
-          if [ "$is_release" = "true" ] && [ "$is_prerelease" != "true" ] && printf '%s' "$release_tag" | grep -Eq '^v?[0-9]+\.[0-9]+\.[0-9]+$'; then
-            has_stable_release="true"
+          if [ "$should_push" = "true" ]; then
+            latest_release_json="$(gh api "repos/${GITHUB_REPOSITORY}/releases/latest" 2>/dev/null || true)"
             all_releases_json="$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/releases" 2>/dev/null || echo '[]')"
-            eval "$(
-              RELEASE_TAG="$release_tag" \
-              LATEST_JSON="$latest_release_json" \
-              ALL_JSON="$all_releases_json" \
-              python3 - <<'PY'
+            all_tags_json="$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/tags" 2>/dev/null || echo '[]')"
+
+            IS_RELEASE="$is_release" \
+            IS_PRERELEASE="$is_prerelease" \
+            THIS_RELEASE_EXISTS="$this_release_exists" \
+            RELEASE_TAG="$release_tag" \
+            LATEST_JSON="$latest_release_json" \
+            ALL_RELEASES_JSON="$all_releases_json" \
+            ALL_TAGS_JSON="$all_tags_json" \
+            python3 - <<'PY' > "$py_out"
           import json
           import os
           import re
@@ -144,13 +218,47 @@ jobs:
               m = semver_re.match(tag or "")
               return (int(m.group(1)), int(m.group(2)), int(m.group(3))) if m else None
 
-          release_tag = os.environ["RELEASE_TAG"]
-          current_sv = parse_semver(release_tag)
-          if current_sv is None:
-              print("is_latest_release=false")
-              print("is_latest_major=false")
-              print("is_latest_minor=false")
-              raise SystemExit(0)
+          def flatten_pages(raw: str):
+              items = []
+              try:
+                  loaded = json.loads(raw or "[]")
+                  if isinstance(loaded, list):
+                      for entry in loaded:
+                          if isinstance(entry, list):
+                              items.extend(entry)
+                          elif isinstance(entry, dict):
+                              items.append(entry)
+              except json.JSONDecodeError:
+                  pass
+              return items
+
+          releases = flatten_pages(os.environ.get("ALL_RELEASES_JSON", "[]"))
+          tags = flatten_pages(os.environ.get("ALL_TAGS_JSON", "[]"))
+
+          non_stable_release_tags = set()
+          stable_semvers = []
+
+          for rel in releases:
+              if not isinstance(rel, dict):
+                  continue
+              tname = str(rel.get("tag_name") or "")
+              if rel.get("draft") or rel.get("prerelease"):
+                  if tname:
+                      non_stable_release_tags.add(tname)
+                  continue
+              sv = parse_semver(tname)
+              if sv is not None:
+                  stable_semvers.append(sv)
+
+          for tag_obj in tags:
+              if not isinstance(tag_obj, dict):
+                  continue
+              tname = str(tag_obj.get("name") or "")
+              if tname in non_stable_release_tags:
+                  continue
+              sv = parse_semver(tname)
+              if sv is not None:
+                  stable_semvers.append(sv)
 
           latest_raw = os.environ.get("LATEST_JSON", "").strip()
           latest_tag = ""
@@ -162,47 +270,44 @@ jobs:
               except json.JSONDecodeError:
                   latest_tag = ""
 
-          releases = []
-          try:
-              loaded = json.loads(os.environ.get("ALL_JSON", "[]") or "[]")
-              if isinstance(loaded, list):
-                  for item in loaded:
-                      if isinstance(item, list):
-                          releases.extend(item)
-                      elif isinstance(item, dict):
-                          releases.append(item)
-          except json.JSONDecodeError:
-              pass
+          has_stable = bool(stable_semvers) or bool(latest_tag)
+          is_release = os.environ.get("IS_RELEASE") == "true"
+          is_prerelease = os.environ.get("IS_PRERELEASE") == "true"
+          this_release_exists = os.environ.get("THIS_RELEASE_EXISTS") == "true"
+          release_tag = os.environ.get("RELEASE_TAG", "")
+          current_sv = parse_semver(release_tag) if (is_release and not is_prerelease) else None
 
-          max_overall = current_sv
-          max_major = current_sv
-          max_minor = current_sv
-          for rel in releases:
-              if not isinstance(rel, dict) or rel.get("draft") or rel.get("prerelease"):
-                  continue
-              sv = parse_semver(str(rel.get("tag_name") or ""))
-              if sv is None:
-                  continue
-              if sv > max_overall:
-                  max_overall = sv
-              if sv[0] == current_sv[0] and sv > max_major:
-                  max_major = sv
-              if sv[0] == current_sv[0] and sv[1] == current_sv[1] and sv > max_minor:
-                  max_minor = sv
+          if current_sv is None:
+              print(f"has_stable_release={str(has_stable).lower()}")
+              print("is_latest_release=false")
+              print("is_latest_major=false")
+              print("is_latest_minor=false")
+              raise SystemExit(0)
 
-          matches_github_latest = (not latest_tag) or (latest_tag == release_tag)
+          stable_semvers.append(current_sv)
+          max_overall = max(stable_semvers)
+          max_major = max(sv for sv in stable_semvers if sv[0] == current_sv[0])
+          max_minor = max(sv for sv in stable_semvers if sv[0] == current_sv[0] and sv[1] == current_sv[1])
+
+          if this_release_exists and latest_tag:
+              matches_github_latest = (latest_tag == release_tag)
+          else:
+              matches_github_latest = True
+
           is_latest_release = current_sv >= max_overall and matches_github_latest
           is_latest_major = current_sv[0] >= 1 and current_sv >= max_major
           is_latest_minor = current_sv >= max_minor
 
+          print("has_stable_release=true")
           print(f"is_latest_release={str(is_latest_release).lower()}")
           print(f"is_latest_major={str(is_latest_major).lower()}")
           print(f"is_latest_minor={str(is_latest_minor).lower()}")
           PY
-            )"
+            source "$py_out"
           fi
 
           {
+            echo "skip_duplicate=${skip_duplicate}"
             echo "is_release=${is_release}"
             echo "should_push=${should_push}"
             echo "publish_ghcr=${publish_ghcr}"
@@ -218,6 +323,7 @@ jobs:
 
   smoke-test:
     needs: resolve
+    if: needs.resolve.outputs.skip_duplicate != 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -301,6 +407,7 @@ jobs:
     needs:
       - resolve
       - smoke-test
+    if: needs.resolve.outputs.skip_duplicate != 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -708,11 +815,11 @@ jobs:
           cat "$summary_file" >> "$GITHUB_STEP_SUMMARY"
 
           if [ "$IS_RELEASE" = "true" ]; then
-            current_body="$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json body --jq '.body')"
-            updated_body_file="$(mktemp)"
-            trap 'rm -f "$summary_file" "$updated_body_file"' EXIT
+            if current_body="$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json body --jq '.body' 2>/dev/null)"; then
+              updated_body_file="$(mktemp)"
+              trap 'rm -f "$summary_file" "$updated_body_file"' EXIT
 
-            CURRENT_BODY="$current_body" SUMMARY_FILE="$summary_file" UPDATED_BODY_FILE="$updated_body_file" python3 - <<'PY'
+              CURRENT_BODY="$current_body" SUMMARY_FILE="$summary_file" UPDATED_BODY_FILE="$updated_body_file" python3 - <<'PY'
           import os
           import re
 
@@ -736,5 +843,8 @@ jobs:
               f.write(updated)
           PY
 
-            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --notes-file "$updated_body_file"
+              gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --notes-file "$updated_body_file"
+            else
+              echo "No GitHub Release object found for tag '${RELEASE_TAG}'; container image details were recorded in the Workflow Summary."
+            fi
           fi
