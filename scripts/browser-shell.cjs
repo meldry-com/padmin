@@ -59,7 +59,7 @@ const {createHarness,CACHE}=require('./fixture-harness.cjs');
   passed.push('Mobile drawer closes after navigation/backdrop; modified links open a separate tab without changing the current route');
   await button('Keyboard shortcuts').click();await p.getByRole('dialog',{name:'Keyboard shortcuts',exact:true}).waitFor();
   await p.evaluate(async()=>{const app=await import('/pkg/padmin.js');app.unmount();if(app.stats()!=='null')throw Error('not unmounted');app.mount();});
-  await p.getByRole('heading',{name:'Sign in required',exact:true}).waitFor();
+  await p.getByRole('heading',{name:'Sign in to Padmin',exact:true}).waitFor();
   await p.goto(h.baseURL+'/unknown-path');await p.getByRole('heading',{name:'Page not found',exact:true}).waitFor();await p.getByText('404',{exact:true}).waitFor();await button('Go to Dashboard').click();await p.waitForURL(h.baseURL+'/');
   passed.push('Narrow layout has no page overflow; unmount removes state and remount requires real authentication');
   h.assertNoErrors();fs.writeFileSync(CACHE+'/browser-shell-results.json',JSON.stringify({passed,baseline,after,errors:h.errors},null,2));console.log(passed.join('\n'));

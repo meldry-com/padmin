@@ -1607,7 +1607,7 @@
           ],
           "required_case_fragment": "Logout revokes publication",
           "executed": true,
-          "equivalence": "Protected routes show Sign in required and explicit login navigation; management content is unavailable without a live server-authorized session. This replaces automatic redirect presentation."
+          "equivalence": "Protected routes present the login form directly. Management controls remain unavailable until the server confirms administrator access."
         }
       ]
     },

@@ -49,12 +49,13 @@ const {createHarness,CACHE}=require('./fixture-harness.cjs');
   h.route('GET','/_palpo/admin/v2/users',()=>({status:403,json:{errcode:'M_FORBIDDEN',error:'revoked fixture'}}));
   h.route('GET','/_palpo/admin/v1/server_version',()=>({status:403,json:{errcode:'M_FORBIDDEN',error:'revoked fixture'}}));
   await p.getByRole('button',{name:'Search / refresh',exact:true}).click();await p.getByRole('heading',{name:'Not authorized',exact:true}).waitFor();
+  assert.equal(await p.locator('.header, .sidebar').count(),0);
   passed.push('A later forbidden response rechecks server permission and removes protected UI');
  });
  await run(async h=>{
   const p=h.page;await h.login();h.state.tokenStatus=401;
   h.route('GET','/_palpo/admin/v2/users',()=>({status:401,json:{errcode:'M_UNKNOWN_TOKEN',error:'expired'}}));
-  await h.navigate('/users');await p.getByRole('heading',{name:'Sign in required',exact:true}).waitFor();
+  await h.navigate('/users');await p.getByRole('heading',{name:'Sign in to Padmin',exact:true}).waitFor();
   assert.equal(h.state.exchanges,2);passed.push('Rejected refresh retires the session and removes the management page');
  });
  await run(async h=>{
@@ -64,7 +65,7 @@ const {createHarness,CACHE}=require('./fixture-harness.cjs');
   await p.route('**/oauth2/token',async r=>{if(new URLSearchParams(r.request().postData()).get('grant_type')!=='refresh_token')return r.fallback();started();await new Promise(resolve=>setTimeout(resolve,600));await r.fulfill({json:{access_token:'obsolete-refresh',refresh_token:'obsolete-refresh-token'}}).catch(()=>{});});
   await h.navigate('/users');await refreshing;await p.getByRole('button',{name:'Sign out',exact:true}).click();
   await p.getByRole('heading',{name:'Sign in to Padmin',exact:true}).waitFor();await p.waitForTimeout(800);
-  await h.navigate('/users');await p.getByRole('heading',{name:'Sign in required',exact:true}).waitFor();passed.push('Logout revokes publication immediately; a late refresh cannot restore authentication');
+  await h.navigate('/users');await p.getByRole('heading',{name:'Sign in to Padmin',exact:true}).waitFor();passed.push('Logout revokes publication immediately; a late refresh cannot restore authentication');
  });
  await run(async h=>{
   const p=h.page;h.state.verdict=500;
@@ -85,7 +86,7 @@ const {createHarness,CACHE}=require('./fixture-harness.cjs');
   const p=h.page;await h.login();h.route('POST','/api/v1/auth/logout',()=>({json:{}}));
   const other=await h.context.newPage();await other.goto(h.baseURL+'/login');await other.getByRole('button',{name:'Sign in',exact:true}).click();await other.getByRole('heading',{name:'Dashboard',exact:true}).waitFor();await other.getByRole('button',{name:'Sign out',exact:true}).click();
   await p.getByRole('heading',{name:'Sign in to Padmin',exact:true}).waitFor();
-  await h.navigate('/users');await p.getByRole('heading',{name:'Sign in required',exact:true}).waitFor();await other.close();passed.push('An actual storage event from another tab retires this app session without sharing tokens');
+  await h.navigate('/users');await p.getByRole('heading',{name:'Sign in to Padmin',exact:true}).waitFor();await other.close();passed.push('An actual storage event from another tab retires this app session without sharing tokens');
  });
  fs.writeFileSync(CACHE+'/browser-auth-results.json',JSON.stringify({passed},null,2));console.log(passed.join('\n'));
 })().then(()=>process.exit(0)).catch(e=>{console.error(e);process.exit(1);});

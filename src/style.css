@@ -88,14 +88,16 @@ body {
   font-family: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Microsoft YaHei UI", sans-serif;
   font-weight: 500;
   line-height: 1.6;
+  color: hsl(var(--foreground));
+  -webkit-font-smoothing: antialiased;
+}
+.padmin {
   background-color: hsl(var(--background));
   background-image:
     radial-gradient(circle at 12% 18%, hsl(var(--coral) / 0.12), transparent 24%),
     radial-gradient(circle at 82% 10%, hsl(var(--violet) / 0.14), transparent 24%),
     linear-gradient(180deg, hsl(var(--background)), hsl(var(--background) / 0.92));
   background-attachment: fixed;
-  color: hsl(var(--foreground));
-  -webkit-font-smoothing: antialiased;
 }
 body::selection, ::selection {
   background: hsl(var(--primary) / 0.18);
