@@ -52,7 +52,7 @@ The dev server runs at `http://localhost:8080` by default.
 
 ### Pull Prebuilt Images
 
-Multi-architecture images (`linux/amd64`, `linux/arm64`) are published to both **Docker Hub** and **GHCR** whenever a GitHub Release is published:
+Multi-architecture images (`linux/amd64`, `linux/arm64`) are published to both **Docker Hub** and **GHCR** whenever a `v*` Git tag is pushed or a GitHub Release is published:
 
 ```bash
 # Docker Hub (recommended for release deployments)
@@ -84,20 +84,20 @@ docker pull ghcr.io/meldry-com/padmin@sha256:<digest>
 
 | Trigger | Registries | Published Tags | Updates `latest`? |
 | --- | --- | --- | --- |
-| Stable GitHub Release `0.x` (e.g. `v0.2.0`) | Docker Hub + GHCR | `0.2.0`, `0.2`, `sha-<short>`, `latest` | Yes (only if highest & latest release) |
-| Stable GitHub Release `>= 1.0` (e.g. `v1.2.0`) | Docker Hub + GHCR | `1.2.0`, `1.2`, `1`, `sha-<short>`, `latest` | Yes (only if highest & latest release) |
+| Stable `v*` tag push or GitHub Release `0.x` (e.g. `v0.2.0`) | Docker Hub + GHCR | `0.2.0`, `0.2`, `sha-<short>`, `latest` | Yes (only if highest & latest release) |
+| Stable `v*` tag push or GitHub Release `>= 1.0` (e.g. `v1.2.0`) | Docker Hub + GHCR | `1.2.0`, `1.2`, `1`, `sha-<short>`, `latest` | Yes (only if highest & latest release) |
 | Backport patch on older series (e.g. `v1.1.1` after `v1.2.0`) | Docker Hub + GHCR | `1.1.1`, `1.1`, `sha-<short>` | No (never regresses `1` or `latest`) |
-| Pre-release (e.g. `v0.2.0-rc.1` or marked pre-release) | Docker Hub + GHCR | `0.2.0-rc.1`, `sha-<short>` | No |
+| Pre-release tag or GitHub Release (e.g. `v0.2.0-rc.1`) | Docker Hub + GHCR | `0.2.0-rc.1`, `sha-<short>` | No |
 | `main` branch push (snapshot) | GHCR only | `edge`, `main`, `sha-<short>` | No |
 
-> **Note**: Image version tags strip the leading `v` per Docker / OCI convention. `:latest` tracks **only** the highest stable GitHub Release (`make_latest`). Before the first stable GitHub Release is published—or when testing `main` branch development snapshots—pull `ghcr.io/meldry-com/padmin:edge` (or `:main`) explicitly.
+> **Note**: Image version tags strip the leading `v` per Docker / OCI convention. `:latest` tracks **only** the highest stable `v*` release tag / GitHub Release. When a `v*` tag push and GitHub Release publication occur together, CI automatically deduplicates the build so images are published once. For `main` branch development snapshots, pull `ghcr.io/meldry-com/padmin:edge` (or `:main`) explicitly.
 
 #### Release Availability & Build Status
 
-- Publishing a GitHub Release automatically triggers the [`Docker`](.github/workflows/docker.yml) workflow.
-- Images are typically available on Docker Hub and GHCR within **10–15 minutes** after the release is published (following WASM build, runtime smoke tests, multi-arch push, and anonymous pull verification).
-- Check live build progress and published digests under the repository's **Actions → Docker** tab, in the job's **Workflow Summary**, and in the **Container Images** section appended to the GitHub Release page.
-- Maintainers can re-run a release publish idempotently via **Actions → Docker → Run workflow** by specifying the existing `release_tag`.
+- Pushing a `v*` Git tag or publishing a GitHub Release automatically triggers the [`Docker`](.github/workflows/docker.yml) workflow.
+- Images are typically available on Docker Hub and GHCR within **10–15 minutes** (following WASM build, runtime smoke tests, multi-arch push, and anonymous pull verification).
+- Check live build progress and published digests under the repository's **Actions → Docker** tab, in the job's **Workflow Summary**, and (when a GitHub Release exists) in the **Container Images** section appended to the GitHub Release page.
+- Maintainers can re-run a release publish idempotently via **Actions → Docker → Run workflow** by specifying the existing `release_tag` (supports both Git tags and GitHub Releases).
 
 ### Build Locally
 
