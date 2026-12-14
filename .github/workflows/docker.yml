@@ -42,6 +42,10 @@ jobs:
       publish_dockerhub: ${{ steps.mode.outputs.publish_dockerhub }}
       release_tag: ${{ steps.mode.outputs.release_tag }}
       is_prerelease: ${{ steps.mode.outputs.is_prerelease }}
+      is_latest_release: ${{ steps.mode.outputs.is_latest_release }}
+      is_latest_major: ${{ steps.mode.outputs.is_latest_major }}
+      is_latest_minor: ${{ steps.mode.outputs.is_latest_minor }}
+      has_stable_release: ${{ steps.mode.outputs.has_stable_release }}
       checkout_ref: ${{ steps.mode.outputs.checkout_ref }}
 
     steps:
@@ -112,6 +116,92 @@ jobs:
             fi
           fi
 
+          is_latest_release="false"
+          is_latest_major="false"
+          is_latest_minor="false"
+          has_stable_release="false"
+
+          latest_release_json=""
+          if latest_release_json="$(gh api "repos/${GITHUB_REPOSITORY}/releases/latest" 2>/dev/null)"; then
+            has_stable_release="true"
+          fi
+
+          if [ "$is_release" = "true" ] && [ "$is_prerelease" != "true" ] && printf '%s' "$release_tag" | grep -Eq '^v?[0-9]+\.[0-9]+\.[0-9]+$'; then
+            has_stable_release="true"
+            all_releases_json="$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/releases" 2>/dev/null || echo '[]')"
+            eval "$(
+              RELEASE_TAG="$release_tag" \
+              LATEST_JSON="$latest_release_json" \
+              ALL_JSON="$all_releases_json" \
+              python3 - <<'PY'
+          import json
+          import os
+          import re
+
+          semver_re = re.compile(r"^v?([0-9]+)\.([0-9]+)\.([0-9]+)$")
+
+          def parse_semver(tag: str):
+              m = semver_re.match(tag or "")
+              return (int(m.group(1)), int(m.group(2)), int(m.group(3))) if m else None
+
+          release_tag = os.environ["RELEASE_TAG"]
+          current_sv = parse_semver(release_tag)
+          if current_sv is None:
+              print("is_latest_release=false")
+              print("is_latest_major=false")
+              print("is_latest_minor=false")
+              raise SystemExit(0)
+
+          latest_raw = os.environ.get("LATEST_JSON", "").strip()
+          latest_tag = ""
+          if latest_raw:
+              try:
+                  latest_obj = json.loads(latest_raw)
+                  if isinstance(latest_obj, dict) and not latest_obj.get("draft") and not latest_obj.get("prerelease"):
+                      latest_tag = str(latest_obj.get("tag_name") or "")
+              except json.JSONDecodeError:
+                  latest_tag = ""
+
+          releases = []
+          try:
+              loaded = json.loads(os.environ.get("ALL_JSON", "[]") or "[]")
+              if isinstance(loaded, list):
+                  for item in loaded:
+                      if isinstance(item, list):
+                          releases.extend(item)
+                      elif isinstance(item, dict):
+                          releases.append(item)
+          except json.JSONDecodeError:
+              pass
+
+          max_overall = current_sv
+          max_major = current_sv
+          max_minor = current_sv
+          for rel in releases:
+              if not isinstance(rel, dict) or rel.get("draft") or rel.get("prerelease"):
+                  continue
+              sv = parse_semver(str(rel.get("tag_name") or ""))
+              if sv is None:
+                  continue
+              if sv > max_overall:
+                  max_overall = sv
+              if sv[0] == current_sv[0] and sv > max_major:
+                  max_major = sv
+              if sv[0] == current_sv[0] and sv[1] == current_sv[1] and sv > max_minor:
+                  max_minor = sv
+
+          matches_github_latest = (not latest_tag) or (latest_tag == release_tag)
+          is_latest_release = current_sv >= max_overall and matches_github_latest
+          is_latest_major = current_sv[0] >= 1 and current_sv >= max_major
+          is_latest_minor = current_sv >= max_minor
+
+          print(f"is_latest_release={str(is_latest_release).lower()}")
+          print(f"is_latest_major={str(is_latest_major).lower()}")
+          print(f"is_latest_minor={str(is_latest_minor).lower()}")
+          PY
+            )"
+          fi
+
           {
             echo "is_release=${is_release}"
             echo "should_push=${should_push}"
@@ -119,6 +209,10 @@ jobs:
             echo "publish_dockerhub=${publish_dockerhub}"
             echo "release_tag=${release_tag}"
             echo "is_prerelease=${is_prerelease}"
+            echo "is_latest_release=${is_latest_release}"
+            echo "is_latest_major=${is_latest_major}"
+            echo "is_latest_minor=${is_latest_minor}"
+            echo "has_stable_release=${has_stable_release}"
             echo "checkout_ref=${checkout_ref}"
           } >> "$GITHUB_OUTPUT"
 
@@ -287,6 +381,9 @@ jobs:
           PUBLISH_DOCKERHUB: ${{ needs.resolve.outputs.publish_dockerhub }}
           RELEASE_TAG: ${{ needs.resolve.outputs.release_tag }}
           IS_PRERELEASE: ${{ needs.resolve.outputs.is_prerelease }}
+          IS_LATEST_RELEASE: ${{ needs.resolve.outputs.is_latest_release }}
+          IS_LATEST_MAJOR: ${{ needs.resolve.outputs.is_latest_major }}
+          IS_LATEST_MINOR: ${{ needs.resolve.outputs.is_latest_minor }}
           EVENT_NAME: ${{ github.event_name }}
           REF_NAME: ${{ github.ref_name }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
@@ -305,8 +402,6 @@ jobs:
           updates_latest="false"
 
           if [ "$IS_RELEASE" = "true" ]; then
-            suffixes+=("$RELEASE_TAG")
-
             if [[ "$RELEASE_TAG" =~ ^v?([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
               major="${BASH_REMATCH[1]}"
               minor="${BASH_REMATCH[2]}"
@@ -317,8 +412,17 @@ jobs:
               oci_version="$version"
 
               if [ "$IS_PRERELEASE" != "true" ]; then
-                suffixes+=("${major}.${minor}" "latest")
-                updates_latest="true"
+                if [ "$IS_LATEST_MINOR" = "true" ]; then
+                  suffixes+=("${major}.${minor}")
+                fi
+                if [ "$IS_LATEST_MAJOR" = "true" ] && [ "$((10#$major))" -ge 1 ]; then
+                  suffixes+=("$major")
+                fi
+                suffixes+=("sha-${short_sha}")
+                if [ "$IS_LATEST_RELEASE" = "true" ]; then
+                  suffixes+=("latest")
+                  updates_latest="true"
+                fi
               else
                 suffixes+=("sha-${short_sha}")
               fi
@@ -332,7 +436,7 @@ jobs:
               primary_tag="$version"
               oci_version="$version"
             else
-              suffixes+=("sha-${short_sha}")
+              suffixes+=("$RELEASE_TAG" "sha-${short_sha}")
               primary_tag="$RELEASE_TAG"
               oci_version="$RELEASE_TAG"
             fi
@@ -422,6 +526,7 @@ jobs:
         shell: bash
         env:
           IS_RELEASE: ${{ needs.resolve.outputs.is_release }}
+          HAS_STABLE_RELEASE: ${{ needs.resolve.outputs.has_stable_release }}
           PUBLISH_DOCKERHUB: ${{ needs.resolve.outputs.publish_dockerhub }}
           GHCR_REPO: ${{ steps.tags.outputs.ghcr_repo }}
           DOCKERHUB_REPO: ${{ env.DOCKERHUB_IMAGE }}
@@ -494,6 +599,22 @@ jobs:
             DOCKER_CONFIG="$anon_config" docker pull "${ghcr_ref}"
           fi
 
+          legacy_latest=""
+          if [ "$IS_RELEASE" != "true" ] && [ "$HAS_STABLE_RELEASE" != "true" ]; then
+            found_legacy=()
+            if docker buildx imagetools inspect "${GHCR_REPO}:latest" >/dev/null 2>&1; then
+              found_legacy+=("${GHCR_REPO}:latest")
+            fi
+            if docker buildx imagetools inspect "${DOCKERHUB_REPO}:latest" >/dev/null 2>&1; then
+              found_legacy+=("${DOCKERHUB_REPO#docker.io/}:latest")
+            fi
+            if [ "${#found_legacy[@]}" -gt 0 ]; then
+              legacy_latest="$(IFS=', '; printf '%s' "${found_legacy[*]}")"
+              echo "::warning title=Legacy :latest tag detected before first stable release::Found pre-existing :latest tag (${legacy_latest}) while no stable GitHub Release exists yet. Publish the first stable GitHub Release (e.g. v0.1.0) to update :latest, or delete the legacy :latest package tag."
+            fi
+          fi
+          echo "legacy_latest=${legacy_latest}" >> "$GITHUB_OUTPUT"
+
       - name: Write workflow summary and update GitHub Release
         if: needs.resolve.outputs.should_push == 'true'
         shell: bash
@@ -508,6 +629,7 @@ jobs:
           GHCR_REPO: ${{ steps.tags.outputs.ghcr_repo }}
           GHCR_DIGEST: ${{ steps.verify.outputs.ghcr_digest }}
           GHCR_TAGS: ${{ steps.tags.outputs.ghcr_tags }}
+          LEGACY_LATEST: ${{ steps.verify.outputs.legacy_latest }}
           DOCKERHUB_DISPLAY_IMAGE: ${{ env.DOCKERHUB_DISPLAY_IMAGE }}
           DOCKERHUB_DIGEST: ${{ steps.verify.outputs.dockerhub_digest }}
           DOCKERHUB_TAGS: ${{ steps.tags.outputs.dockerhub_tags }}
@@ -575,6 +697,11 @@ jobs:
               while IFS= read -r t; do
                 [ -n "$t" ] && echo "- \`${t}\`"
               done <<< "$GHCR_TAGS"
+              if [ -n "$LEGACY_LATEST" ]; then
+                echo ""
+                echo "> [!WARNING]"
+                echo "> Legacy \`:latest\` tag still exists (${LEGACY_LATEST}) from an earlier pre-policy build because no stable GitHub Release has been published yet. Snapshot builds intentionally do not overwrite \`:latest\`; publish the first stable GitHub Release to claim \`:latest\` or remove the legacy tag."
+              fi
             fi
           } > "$summary_file"
 
