@@ -50,6 +50,53 @@ python scripts/glory.py build
 
 ## Docker
 
+### 拉取预构建镜像
+
+每次发布 GitHub Release 后，CI 会自动构建并推送多架构镜像（`linux/amd64`、`linux/arm64`）到 **Docker Hub** 与 **GHCR**：
+
+```bash
+# Docker Hub（正式版本部署推荐）
+docker pull meldry/padmin:0.2.0
+
+# GitHub Container Registry（与 Docker Hub 对应同一多架构 manifest）
+docker pull ghcr.io/meldry-com/padmin:0.2.0
+```
+
+在 9090 端口运行已发布的镜像（容器基于 `nginxinc/nginx-unprivileged`，默认监听 `8080`）：
+
+```bash
+docker run -p 9090:8080 \
+  -e PALPO_URL=http://your-palpo:8008 \
+  -e PASION_URL=http://your-pasion:7080 \
+  meldry/padmin:0.2.0
+```
+
+#### 通过 Digest 固定镜像
+
+生产部署建议直接使用 GitHub Release 页面或 `Docker` 工作流 Summary 中给出的不可变 manifest digest：
+
+```bash
+docker pull meldry/padmin@sha256:<digest>
+docker pull ghcr.io/meldry-com/padmin@sha256:<digest>
+```
+
+#### 版本与标签策略
+
+| 触发事件 | 发布仓库 | 生成标签 | 是否更新 `latest` |
+| --- | --- | --- | --- |
+| 正式稳定版 GitHub Release（例如 `v0.2.0`） | Docker Hub + GHCR | `v0.2.0`、`0.2.0`、`0.2`、`latest` | 是 |
+| 预发布版 Release（例如 `v0.2.0-rc.1` 或标记为 pre-release） | Docker Hub + GHCR | `v0.2.0-rc.1`、`0.2.0-rc.1`、`sha-<short>` | 否 |
+| `main` 分支 push（开发快照） | 仅 GHCR | `edge`、`main`、`sha-<short>` | 否 |
+
+#### 发布可用时间与构建状态
+
+- 发布 GitHub Release 后会自动触发 [`Docker`](.github/workflows/docker.yml) 工作流，无需手工操作。
+- 镜像通常在 Release 发布后 **10–15 分钟**内可用（包含 WASM 构建、运行时冒烟测试、双架构推送与匿名拉取验证）。
+- 可在仓库 **Actions → Docker** 页面查看实时构建进度，在任务的 **Workflow Summary** 以及 GitHub Release 正文自动追加的 **Container Images** 区块中获取版本、digest 和拉取命令。
+- 如需重试同一版本发布，维护者可在 **Actions → Docker → Run workflow** 中填写已存在的 `release_tag` 手动重跑（操作幂等）。
+
+### 本地构建
+
 ```bash
 # 构建 Docker 镜像
 powershell -File scripts/package-container.ps1
@@ -63,7 +110,16 @@ docker run -p 9090:8080 -e PALPO_URL=http://your-palpo:8008 -e PASION_URL=http:/
 镜像使用在 D 盘预构建的 Glory JS/WASM，由非 root nginx 提供静态服务。
 Nginx entrypoint 也会暴露 `/healthz`，方便容器与平台进行存活检查。
 
-CI 按 Cargo.lock 获取 Glory、Sapid 的 Git 提交，在远端 Linux runner 构建并测试 WASM，保留原有 push/tag 触发、运行配置冒烟测试、双架构镜像以及 GHCR/可选 Docker Hub 发布。
+CI 按 `Cargo.lock` 获取 Glory、Sapid 的 Git 提交，在远端 Linux runner 构建并测试 WASM，执行运行时冒烟测试并发布附带 SBOM 与 provenance attestation 的双架构镜像。正式 Release 发布强依赖 Docker Hub 凭据，若凭据缺失、登录失败或推送失败，工作流会明确失败，不会静默跳过。
+
+### 维护者指南：轮换 Docker Hub Token
+
+正式发布使用 Docker Hub **Access Token**（不要使用账户密码），配置在 GitHub Actions Secrets（组织或仓库级）中的 `DOCKERHUB_USERNAME` 与 `DOCKERHUB_TOKEN`：
+
+1. 在 Docker Hub 的 **Account Settings → Personal access tokens** 中生成新的 Access Token，授予 `meldry/padmin` 的 **Read & Write** 权限。
+2. 在 GitHub Actions Secrets 中更新 `DOCKERHUB_TOKEN`（如账号变化，同步更新 `DOCKERHUB_USERNAME`）。
+3. 通过 **Actions → Docker → Run workflow** 传入最近一次已发布的 `release_tag` 触发幂等重跑，确认推送与匿名拉取验证通过。
+4. 验证成功后，在 Docker Hub 中撤销旧的 Access Token。
 
 ## 完整技术栈示例
 
