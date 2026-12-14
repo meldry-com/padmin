@@ -84,9 +84,13 @@ docker pull ghcr.io/meldry-com/padmin@sha256:<digest>
 
 | Trigger | Registries | Published Tags | Updates `latest`? |
 | --- | --- | --- | --- |
-| Stable GitHub Release (e.g. `v0.2.0`) | Docker Hub + GHCR | `v0.2.0`, `0.2.0`, `0.2`, `latest` | Yes |
-| Pre-release (e.g. `v0.2.0-rc.1` or marked pre-release) | Docker Hub + GHCR | `v0.2.0-rc.1`, `0.2.0-rc.1`, `sha-<short>` | No |
+| Stable GitHub Release `0.x` (e.g. `v0.2.0`) | Docker Hub + GHCR | `0.2.0`, `0.2`, `sha-<short>`, `latest` | Yes (only if highest & latest release) |
+| Stable GitHub Release `>= 1.0` (e.g. `v1.2.0`) | Docker Hub + GHCR | `1.2.0`, `1.2`, `1`, `sha-<short>`, `latest` | Yes (only if highest & latest release) |
+| Backport patch on older series (e.g. `v1.1.1` after `v1.2.0`) | Docker Hub + GHCR | `1.1.1`, `1.1`, `sha-<short>` | No (never regresses `1` or `latest`) |
+| Pre-release (e.g. `v0.2.0-rc.1` or marked pre-release) | Docker Hub + GHCR | `0.2.0-rc.1`, `sha-<short>` | No |
 | `main` branch push (snapshot) | GHCR only | `edge`, `main`, `sha-<short>` | No |
+
+> **Note**: Image version tags strip the leading `v` per Docker / OCI convention. `:latest` tracks **only** the highest stable GitHub Release (`make_latest`). Before the first stable GitHub Release is published—or when testing `main` branch development snapshots—pull `ghcr.io/meldry-com/padmin:edge` (or `:main`) explicitly.
 
 #### Release Availability & Build Status
 

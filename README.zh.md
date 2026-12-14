@@ -84,9 +84,13 @@ docker pull ghcr.io/meldry-com/padmin@sha256:<digest>
 
 | 触发事件 | 发布仓库 | 生成标签 | 是否更新 `latest` |
 | --- | --- | --- | --- |
-| 正式稳定版 GitHub Release（例如 `v0.2.0`） | Docker Hub + GHCR | `v0.2.0`、`0.2.0`、`0.2`、`latest` | 是 |
-| 预发布版 Release（例如 `v0.2.0-rc.1` 或标记为 pre-release） | Docker Hub + GHCR | `v0.2.0-rc.1`、`0.2.0-rc.1`、`sha-<short>` | 否 |
+| 正式稳定版 GitHub Release `0.x`（例如 `v0.2.0`） | Docker Hub + GHCR | `0.2.0`、`0.2`、`sha-<short>`、`latest` | 是（仅当为最高且标记 Latest 的正式版） |
+| 正式稳定版 GitHub Release `>= 1.0`（例如 `v1.2.0`） | Docker Hub + GHCR | `1.2.0`、`1.2`、`1`、`sha-<short>`、`latest` | 是（仅当为最高且标记 Latest 的正式版） |
+| 旧分支补丁发布（例如已有 `v1.2.0` 后发 `v1.1.1`） | Docker Hub + GHCR | `1.1.1`、`1.1`、`sha-<short>` | 否（绝不回退 `1` 或 `latest`） |
+| 预发布版 Release（例如 `v0.2.0-rc.1` 或标记为 pre-release） | Docker Hub + GHCR | `0.2.0-rc.1`、`sha-<short>` | 否 |
 | `main` 分支 push（开发快照） | 仅 GHCR | `edge`、`main`、`sha-<short>` | 否 |
+
+> **注意**：镜像版本标签遵循 Docker / OCI 社区惯例去掉前导 `v`。`:latest` **仅**指向最高正式稳定版 GitHub Release。在首个正式 GitHub Release 发布前，或需要跟踪 `main` 分支开发快照时，请显式拉取 `ghcr.io/meldry-com/padmin:edge`（或 `:main`）。
 
 #### 发布可用时间与构建状态
 
