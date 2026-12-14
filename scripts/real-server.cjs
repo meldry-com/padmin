@@ -21,7 +21,7 @@ http.createServer((req,res)=>{
  res.setHeader('cache-control','no-store');
  if(relative==='/config.json'){res.setHeader('content-type','application/json');return res.end(JSON.stringify({pasion_public_url:pasion,oauth_client_id:client}));}
  if(relative==='/runtime-config.js'){res.setHeader('content-type','text/javascript');return res.end('window.PADMIN_BASE_PATH='+JSON.stringify(prefix)+';window.PADMIN_PASION_BASE_PATH="";');}
- let file=path.resolve(root,'.'+relative);
+ let file=path.resolve(root,relative==='/'?'index.html':'.'+relative);
  if(!file.startsWith(path.resolve(root)+path.sep)){res.writeHead(403);return res.end();}
  if(!path.extname(relative))file=path.join(root,'index.html');
  fs.readFile(file,(e,data)=>{if(e){res.writeHead(404);return res.end();}res.setHeader('content-type',mime[path.extname(file)]||'application/octet-stream');if(file.endsWith('index.html'))data=Buffer.from(data.toString().replace(/<base href="[^"]*">/,'<base href="'+prefix+'/">'));res.end(data);});

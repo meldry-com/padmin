@@ -28,6 +28,10 @@ pub fn invalidate_auth() {
     queue(Command::Reverify);
 }
 
+fn is_dark(theme: Cage<String>, system_dark: Cage<bool>) -> bool {
+    theme.with(|value| value == "dark" || (value == "system" && system_dark.get()))
+}
+
 pub fn app(scope: &Scope, initial: String) -> View {
     let ctx = context::install(scope);
     let focus = ctx.focus_request;
@@ -71,6 +75,15 @@ pub fn app(scope: &Scope, initial: String) -> View {
         }
     });
     let weak = Rc::downgrade(&ctx);
+    let public_route = route.map(|path| {
+        matches!(
+            crate::router::parse(path, "").path.as_str(),
+            "/login" | "/oauth/callback"
+        )
+    });
+    let admin = scope.bond(move || {
+        ready.get() && authenticated.get() && verdict.get() == 1 && !public_route.get()
+    });
     widgets::spawn(scope, async move {
         loop {
             gloo_timers::future::TimeoutFuture::new(25).await;
@@ -121,6 +134,7 @@ pub fn app(scope: &Scope, initial: String) -> View {
                         ctx.queue(Command::Navigate("/login".into()));
                     }
                     Command::SystemTheme(dark) => ctx.dark.revise(|v| *v = dark),
+                    Command::Key(_, _) if !admin.get() => continue,
                     Command::Key(key, now) => {
                         if key == "Escape" {
                             ctx.help.revise(|v| *v = false);
@@ -201,14 +215,18 @@ pub fn app(scope: &Scope, initial: String) -> View {
             }
         }
     });
+    let shell_ctx = ctx.clone();
+    scope.effect(move || {
+        if !admin.get() {
+            shell_ctx.drawer.revise(|v| *v = false);
+            shell_ctx.help.revise(|v| *v = false);
+            shell_ctx.pending_key.borrow_mut().take();
+        }
+    });
     let current = scope.bond(move || {
+        // Keep the one-shot callback mounted while tokens and profile are published.
         let path = route.get();
-        // Public OAuth processing has a one-shot Owner. Auth probes cannot remount
-        // it between token publication and completion of its final profile read.
-        let public = matches!(
-            crate::router::parse(&path, "").path.as_str(),
-            "/login" | "/oauth/callback"
-        );
+        let public = public_route.get();
         vec![(
             path,
             if public { 0 } else { verdict.get() },
@@ -216,12 +234,16 @@ pub fn app(scope: &Scope, initial: String) -> View {
             if public { false } else { authenticated.get() },
         )]
     });
+    // Revocation must finish even when clearing the session unmounts the controls.
+    let logging_out = scope.cage(false);
+    let page_owner = scope.clone();
     let page_ctx = ctx.clone();
     let content = each(
         current,
         |v| v.clone(),
         move |item, _| {
             let ctx = page_ctx.clone();
+            let owner = page_owner.clone();
             widget(move |scope| {
                 context::enter(&ctx, || {
                     let (path, verdict, ready, auth) = item.get();
@@ -233,8 +255,6 @@ pub fn app(scope: &Scope, initial: String) -> View {
                                 config_retry.revise(|v| *v = true)
                             }),
                         ))
-                    } else if parsed.path == "/login" {
-                        login(scope)
                     } else if parsed.path == "/oauth/callback" {
                         callback(scope)
                     } else if parsed.path == "/*" {
@@ -242,9 +262,8 @@ pub fn app(scope: &Scope, initial: String) -> View {
                             widgets::label("404"),
                             widgets::action("Go to Dashboard", || navigate("/")),
                         ))
-                    } else if !auth {
-                        widgets::page("Sign in required")
-                            .fill(widgets::action("Sign in", || navigate("/login")))
+                    } else if parsed.path == "/login" || !auth {
+                        login(scope)
                     } else if verdict != 1 {
                         widgets::page(if verdict < 0 {
                             "Not authorized"
@@ -254,6 +273,7 @@ pub fn app(scope: &Scope, initial: String) -> View {
                         .fill((
                             widgets::status(error),
                             widgets::action("Retry", move || retry.revise(|v| *v = true)),
+                            sign_out(owner.clone(), logging_out),
                         ))
                     } else {
                         pages::render(scope, &parsed)
@@ -264,23 +284,24 @@ pub fn app(scope: &Scope, initial: String) -> View {
             })
         },
     );
-    let header = header(scope, &ctx);
-    let public_route = route.map(|p| matches!(p.as_str(), "/login" | "/oauth/callback"));
-    let nav = view()
-        .role(Role::Navigation)
-        .name(widgets::localized(scope, "Administration".into()))
-        .class(ctx.drawer.map(|open| {
-            if *open {
-                "sidebar open".into()
-            } else {
-                "sidebar".into()
-            }
-        }))
-        .fill((view().class("sidebar-brand").fill((widgets::label("◇").class("brand-shield"),widgets::label("Palpo Admin").class("brand-name"))),view().class("sidebar-nav").fill(
-            [("",vec!["/"]),("Identity",vec!["/users","/registration-tokens","/auth-status"]),("Moderation",vec!["/rooms","/reports","/server-notices"]),("Infrastructure",vec!["/destinations","/media"]),("Server operations",vec!["/server-status","/server-actions","/server-notifications","/appservices"]),("Pasion",vec!["/pasion/accounts","/pasion/audit-log","/pasion/oauth2-sessions","/pasion/personal-sessions","/pasion/upstream-providers","/pasion/upstream-links","/pasion/notification-templates","/pasion/connector-health","/pasion/notification-channels"]),("",vec!["/users/known","/settings/notifications"])].into_iter().map(|(label,paths)| {
-                view().class("sidebar-section").fill(widgets::label(label).class("sidebar-section-label")).fill(paths.into_iter().map(|p|link().target(crate::utils::config::app_path(p)).label(widgets::localized(scope,route_title(p))).class(route.map(move|current| if current==p {"nav nav-link sidebar-nav-button active sidebar-nav-active".into()}else{"nav nav-link sidebar-nav-button".into()}))).collect::<Vec<_>>())
-            }).collect::<Vec<_>>(),
-        )));
+    let nav_ctx = ctx.clone();
+    let nav = when(admin, move || {
+        let ctx = nav_ctx.clone();
+        widget(move |scope| {
+            let mounted = scope.mount_with(|| navigation(scope, &ctx, route))?;
+            scope.retain(mounted)
+        })
+    });
+    let header_ctx = ctx.clone();
+    let owner = scope.clone();
+    let header = when(admin, move || {
+        let ctx = header_ctx.clone();
+        let owner = owner.clone();
+        widget(move |scope| {
+            let mounted = scope.mount_with(|| header(scope, &ctx, owner.clone(), logging_out))?;
+            scope.retain(mounted)
+        })
+    });
     let language = ctx.language;
     let theme = ctx.theme;
     let dark = ctx.dark;
@@ -288,13 +309,13 @@ pub fn app(scope: &Scope, initial: String) -> View {
     let class = scope.bond(move || {
         format!(
             "padmin {} {} {}",
-            if theme.get() == "dark" || (theme.get() == "system" && dark.get()) {
+            if is_dark(theme, dark) {
                 "dark"
             } else {
                 "light"
             },
             if contrast.get() { "high-contrast" } else { "" },
-            if public_route.get() {
+            if !admin.get() {
                 "public-layout"
             } else {
                 "admin-layout"
@@ -302,7 +323,7 @@ pub fn app(scope: &Scope, initial: String) -> View {
         )
     });
     let drawer = ctx.drawer;
-    let backdrop = when(drawer, move || {
+    let backdrop = when(scope.bond(move || admin.get() && drawer.get()), move || {
         widgets::action("Close navigation", move || drawer.revise(|v| *v = false))
             .class("nav-backdrop")
     });
@@ -329,14 +350,29 @@ pub fn app(scope: &Scope, initial: String) -> View {
             .content(language.map(|v| v.code().to_owned())),
     ))
 }
-fn header(scope: &Scope, ctx: &Rc<Context>) -> View {
-    let owner = scope.clone();
+fn navigation(scope: &Scope, ctx: &Rc<Context>, route: Cage<String>) -> View {
+    view()
+        .role(Role::Navigation)
+        .name(widgets::localized(scope, "Administration".into()))
+        .class(ctx.drawer.map(|open| {
+            if *open {
+                "sidebar open".into()
+            } else {
+                "sidebar".into()
+            }
+        }))
+        .fill((view().class("sidebar-brand").fill((widgets::label("◇").class("brand-shield"),widgets::label("Palpo Admin").class("brand-name"))),view().class("sidebar-nav").fill(
+            [("",vec!["/"]),("Identity",vec!["/users","/registration-tokens","/auth-status"]),("Moderation",vec!["/rooms","/reports","/server-notices"]),("Infrastructure",vec!["/destinations","/media"]),("Server operations",vec!["/server-status","/server-actions","/server-notifications","/appservices"]),("Pasion",vec!["/pasion/accounts","/pasion/audit-log","/pasion/oauth2-sessions","/pasion/personal-sessions","/pasion/upstream-providers","/pasion/upstream-links","/pasion/notification-templates","/pasion/connector-health","/pasion/notification-channels"]),("",vec!["/users/known","/settings/notifications"])].into_iter().map(|(label,paths)| {
+                view().class("sidebar-section").fill(widgets::label(label).class("sidebar-section-label")).fill(paths.into_iter().map(|p|link().target(crate::utils::config::app_path(p)).label(widgets::localized(scope,route_title(p))).class(route.map(move|current| if current==p {"nav nav-link sidebar-nav-button active sidebar-nav-active".into()}else{"nav nav-link sidebar-nav-button".into()}))).collect::<Vec<_>>())
+            }).collect::<Vec<_>>(),
+        )))
+}
+fn header(scope: &Scope, ctx: &Rc<Context>, owner: Scope, logging_out: Cage<bool>) -> View {
     let language = ctx.language;
     let contrast = ctx.contrast;
     let drawer = ctx.drawer;
     let collapsed = ctx.collapsed;
     let identity = ctx.identity;
-    let logging_out = scope.cage(false);
     let mut head = view().class("header").fill((
         widgets::action("Toggle navigation", move || drawer.revise(|v| *v = !*v))
             .class("menu-toggle"),
@@ -384,19 +420,20 @@ fn header(scope: &Scope, ctx: &Rc<Context>) -> View {
             }),
     ));
     let theme = ctx.theme;
+    let dark = ctx.dark;
     head = head.fill(
         sapid::button()
             .unstyled()
             .class("theme-toggle")
-            .label(theme.map(|value| {
-                if value == "dark" {
+            .label(scope.bond(move || {
+                if is_dark(theme, dark) {
                     "Light".into()
                 } else {
                     "Dark".into()
                 }
             }))
             .on_press(move || {
-                let next = if theme.get() == "dark" {
+                let next = if is_dark(theme, dark) {
                     "light"
                 } else {
                     "dark"
@@ -425,19 +462,23 @@ fn header(scope: &Scope, ctx: &Rc<Context>) -> View {
                 scope.retain(mounted)
             })
         },
-        widgets::action("Sign out", move || {
-            if logging_out.get() {
-                return;
-            }
-            logging_out.revise(|v| *v = true);
-            widgets::spawn(&owner, async move {
-                let _ = crate::api::auth::logout().await;
-                logging_out.revise(|v| *v = false);
-                navigate("/login");
-            });
-        })
-        .enabled(logging_out.map(|v| !*v)),
+        sign_out(owner, logging_out),
     ))
+}
+
+fn sign_out(owner: Scope, logging_out: Cage<bool>) -> widgets::LocalButton {
+    widgets::action("Sign out", move || {
+        if logging_out.get() {
+            return;
+        }
+        logging_out.revise(|v| *v = true);
+        widgets::spawn(&owner, async move {
+            let _ = crate::api::auth::logout().await;
+            logging_out.revise(|v| *v = false);
+            navigate("/login");
+        });
+    })
+    .enabled(logging_out.map(|v| !*v))
 }
 fn help(_scope: &Scope, ctx: &Rc<Context>) -> impl Widget {
     let show = ctx.help;
