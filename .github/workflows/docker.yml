@@ -1,19 +1,25 @@
 name: Docker
 
 on:
+  release:
+    types: [published]
   push:
     branches:
       - main
-    tags:
-      - "v*"
   pull_request:
     branches:
       - main
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Existing GitHub Release tag to publish to Docker Hub and GHCR (e.g. v0.2.0). Leave empty to publish a GHCR snapshot."
+        required: false
+        default: ""
+        type: string
 
 concurrency:
-  group: docker-${{ github.ref }}
-  cancel-in-progress: true
+  group: docker-${{ github.event_name }}-${{ github.event.release.tag_name || inputs.release_tag || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 
 env:
   PADMIN_REMOTE_BUILD: '1'
@@ -21,9 +27,103 @@ env:
   REGISTRY: ghcr.io
   IMAGE_NAME: ${{ github.repository }}
   DOCKERHUB_IMAGE: docker.io/meldry/padmin
+  DOCKERHUB_DISPLAY_IMAGE: meldry/padmin
 
 jobs:
+  resolve:
+    name: Resolve publish mode
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      is_release: ${{ steps.mode.outputs.is_release }}
+      should_push: ${{ steps.mode.outputs.should_push }}
+      publish_ghcr: ${{ steps.mode.outputs.publish_ghcr }}
+      publish_dockerhub: ${{ steps.mode.outputs.publish_dockerhub }}
+      release_tag: ${{ steps.mode.outputs.release_tag }}
+      is_prerelease: ${{ steps.mode.outputs.is_prerelease }}
+      checkout_ref: ${{ steps.mode.outputs.checkout_ref }}
+
+    steps:
+      - name: Determine release or snapshot mode
+        id: mode
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_RELEASE_TAG: ${{ github.event.release.tag_name }}
+          EVENT_RELEASE_PRERELEASE: ${{ github.event.release.prerelease }}
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          is_release="false"
+          should_push="false"
+          publish_ghcr="false"
+          publish_dockerhub="false"
+          release_tag=""
+          is_prerelease="false"
+          checkout_ref=""
+
+          if [ "$EVENT_NAME" = "release" ]; then
+            is_release="true"
+            should_push="true"
+            publish_ghcr="true"
+            publish_dockerhub="true"
+            release_tag="$EVENT_RELEASE_TAG"
+            is_prerelease="${EVENT_RELEASE_PRERELEASE:-false}"
+            checkout_ref="refs/tags/${release_tag}"
+          elif [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "$INPUT_RELEASE_TAG" ]; then
+            release_json="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${INPUT_RELEASE_TAG}")" || {
+              echo "::error::GitHub Release for tag '${INPUT_RELEASE_TAG}' was not found." >&2
+              exit 1
+            }
+
+            is_draft="$(printf '%s' "$release_json" | python3 -c 'import json, sys; print(str(bool(json.load(sys.stdin).get("draft", False))).lower())')"
+            if [ "$is_draft" = "true" ]; then
+              echo "::error::GitHub Release '${INPUT_RELEASE_TAG}' is a draft and cannot be published." >&2
+              exit 1
+            fi
+
+            is_release="true"
+            should_push="true"
+            publish_ghcr="true"
+            publish_dockerhub="true"
+            release_tag="$(printf '%s' "$release_json" | python3 -c 'import json, sys; print(json.load(sys.stdin)["tag_name"])')"
+            is_prerelease="$(printf '%s' "$release_json" | python3 -c 'import json, sys; print(str(bool(json.load(sys.stdin).get("prerelease", False))).lower())')"
+            checkout_ref="refs/tags/${release_tag}"
+          elif [ "$EVENT_NAME" = "push" ] || [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            should_push="true"
+            publish_ghcr="true"
+          fi
+
+          if [ "$is_release" = "true" ]; then
+            if [ -z "$release_tag" ] || ! printf '%s' "$release_tag" | grep -Eq '^[A-Za-z0-9._-]+$'; then
+              echo "::error::Invalid release tag '${release_tag}'." >&2
+              exit 1
+            fi
+
+            if [ -z "$DOCKERHUB_USERNAME" ] || [ -z "$DOCKERHUB_TOKEN" ]; then
+              echo "::error::Both DOCKERHUB_USERNAME and DOCKERHUB_TOKEN secrets are required for release publishing." >&2
+              exit 1
+            fi
+          fi
+
+          {
+            echo "is_release=${is_release}"
+            echo "should_push=${should_push}"
+            echo "publish_ghcr=${publish_ghcr}"
+            echo "publish_dockerhub=${publish_dockerhub}"
+            echo "release_tag=${release_tag}"
+            echo "is_prerelease=${is_prerelease}"
+            echo "checkout_ref=${checkout_ref}"
+          } >> "$GITHUB_OUTPUT"
+
   smoke-test:
+    needs: resolve
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -33,6 +133,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: meldry/padmin
+          ref: ${{ needs.resolve.outputs.checkout_ref }}
 
       - name: Build Glory and Sapid WASM on remote runner
         working-directory: meldry/padmin
@@ -79,6 +180,7 @@ jobs:
             fi
 
             docker exec "$cid" nginx -t
+            docker exec "$cid" wget -q --spider http://127.0.0.1:8080/healthz
 
             case "$name" in
               padmin-no-pasion)
@@ -102,10 +204,12 @@ jobs:
             -e PASION_PUBLIC_URL=https://auth.example.com
 
   docker:
-    needs: smoke-test
+    needs:
+      - resolve
+      - smoke-test
     runs-on: ubuntu-latest
     permissions:
-      contents: read
+      contents: write
       packages: write
 
     steps:
@@ -113,6 +217,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: meldry/padmin
+          ref: ${{ needs.resolve.outputs.checkout_ref }}
 
       - name: Build Glory and Sapid WASM on remote runner
         working-directory: meldry/padmin
@@ -144,59 +249,365 @@ jobs:
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Log in to GHCR
-        if: github.event_name != 'pull_request'
+        if: needs.resolve.outputs.publish_ghcr == 'true'
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Check Docker Hub credentials
-        id: dockerhub
+      - name: Verify Docker Hub credentials for release
+        if: needs.resolve.outputs.publish_dockerhub == 'true'
+        shell: bash
         env:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: |
-          if [ -n "$DOCKERHUB_USERNAME" ] && [ -n "$DOCKERHUB_TOKEN" ]; then
-            echo "enabled=true" >> "$GITHUB_OUTPUT"
-          elif [ -n "$DOCKERHUB_USERNAME" ] || [ -n "$DOCKERHUB_TOKEN" ]; then
-            echo "Both DOCKERHUB_USERNAME and DOCKERHUB_TOKEN must be configured" >&2
+          set -euo pipefail
+          if [ -z "$DOCKERHUB_USERNAME" ] || [ -z "$DOCKERHUB_TOKEN" ]; then
+            echo "::error::Both DOCKERHUB_USERNAME and DOCKERHUB_TOKEN must be configured for release publishing." >&2
             exit 1
-          else
-            echo "enabled=false" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Log in to Docker Hub
-        if: github.event_name != 'pull_request' && steps.dockerhub.outputs.enabled == 'true'
+        if: needs.resolve.outputs.publish_dockerhub == 'true'
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: docker.io
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      - name: Extract Docker metadata
+      - name: Compute image tags and OCI metadata
+        id: tags
+        working-directory: meldry/padmin
+        shell: bash
+        env:
+          IS_RELEASE: ${{ needs.resolve.outputs.is_release }}
+          SHOULD_PUSH: ${{ needs.resolve.outputs.should_push }}
+          PUBLISH_DOCKERHUB: ${{ needs.resolve.outputs.publish_dockerhub }}
+          RELEASE_TAG: ${{ needs.resolve.outputs.release_tag }}
+          IS_PRERELEASE: ${{ needs.resolve.outputs.is_prerelease }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          GHCR_REPO: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          DOCKERHUB_REPO: ${{ env.DOCKERHUB_IMAGE }}
+        run: |
+          set -euo pipefail
+
+          ghcr_repo="$(printf '%s' "$GHCR_REPO" | tr '[:upper:]' '[:lower:]')"
+          full_sha="$(git rev-parse HEAD)"
+          short_sha="$(git rev-parse --short=7 HEAD)"
+
+          suffixes=()
+          primary_tag=""
+          oci_version=""
+          updates_latest="false"
+
+          if [ "$IS_RELEASE" = "true" ]; then
+            suffixes+=("$RELEASE_TAG")
+
+            if [[ "$RELEASE_TAG" =~ ^v?([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+              major="${BASH_REMATCH[1]}"
+              minor="${BASH_REMATCH[2]}"
+              patch="${BASH_REMATCH[3]}"
+              version="${major}.${minor}.${patch}"
+              suffixes+=("$version")
+              primary_tag="$version"
+              oci_version="$version"
+
+              if [ "$IS_PRERELEASE" != "true" ]; then
+                suffixes+=("${major}.${minor}" "latest")
+                updates_latest="true"
+              else
+                suffixes+=("sha-${short_sha}")
+              fi
+            elif [[ "$RELEASE_TAG" =~ ^v?([0-9]+)\.([0-9]+)\.([0-9]+)-([0-9A-Za-z.-]+)$ ]]; then
+              major="${BASH_REMATCH[1]}"
+              minor="${BASH_REMATCH[2]}"
+              patch="${BASH_REMATCH[3]}"
+              prerelease="${BASH_REMATCH[4]}"
+              version="${major}.${minor}.${patch}-${prerelease}"
+              suffixes+=("$version" "sha-${short_sha}")
+              primary_tag="$version"
+              oci_version="$version"
+            else
+              suffixes+=("sha-${short_sha}")
+              primary_tag="$RELEASE_TAG"
+              oci_version="$RELEASE_TAG"
+            fi
+          elif [ "$SHOULD_PUSH" = "true" ]; then
+            safe_ref="$(printf '%s' "$REF_NAME" | sed 's/[^A-Za-z0-9._-]/-/g')"
+            if [ "$safe_ref" = "main" ]; then
+              suffixes+=("edge" "main" "sha-${short_sha}")
+            else
+              suffixes+=("$safe_ref" "sha-${short_sha}")
+            fi
+            primary_tag="sha-${short_sha}"
+            oci_version="sha-${short_sha}"
+          else
+            suffixes+=("pr-${PR_NUMBER:-local}")
+            primary_tag="pr-${PR_NUMBER:-local}"
+            oci_version="pr-${PR_NUMBER:-local}"
+          fi
+
+          dedup_suffixes=()
+          while IFS= read -r s; do
+            [ -n "$s" ] && dedup_suffixes+=("$s")
+          done < <(printf '%s\n' "${suffixes[@]}" | awk '!seen[$0]++')
+
+          all_tags=()
+          ghcr_tags=()
+          dockerhub_tags=()
+
+          for s in "${dedup_suffixes[@]}"; do
+            ghcr_tags+=("${ghcr_repo}:${s}")
+            all_tags+=("${ghcr_repo}:${s}")
+            if [ "$PUBLISH_DOCKERHUB" = "true" ]; then
+              dockerhub_tags+=("${DOCKERHUB_REPO}:${s}")
+              all_tags+=("${DOCKERHUB_REPO}:${s}")
+            fi
+          done
+
+          {
+            echo "ghcr_repo=${ghcr_repo}"
+            echo "full_sha=${full_sha}"
+            echo "short_sha=${short_sha}"
+            echo "primary_tag=${primary_tag}"
+            echo "oci_version=${oci_version}"
+            echo "updates_latest=${updates_latest}"
+            echo "tags<<EOF"
+            printf '%s\n' "${all_tags[@]}"
+            echo "EOF"
+            echo "ghcr_tags<<EOF"
+            printf '%s\n' "${ghcr_tags[@]}"
+            echo "EOF"
+            echo "dockerhub_tags<<EOF"
+            if [ "${#dockerhub_tags[@]}" -gt 0 ]; then
+              printf '%s\n' "${dockerhub_tags[@]}"
+            fi
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Extract base OCI labels
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
-          images: |
-            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
-            ${{ steps.dockerhub.outputs.enabled == 'true' && env.DOCKERHUB_IMAGE || '' }}
-          tags: |
-            type=ref,event=branch
-            type=ref,event=pr
-            type=ref,event=tag
-            type=sha,format=short,prefix=sha-
-            type=raw,value=latest,enable={{is_default_branch}}
+          images: ${{ steps.tags.outputs.ghcr_repo }}
+          tags: type=raw,value=${{ steps.tags.outputs.primary_tag }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ steps.tags.outputs.full_sha }}
+            org.opencontainers.image.version=${{ steps.tags.outputs.oci_version }}
 
       - name: Build and push Docker image
+        id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: ${{ env.PADMIN_BUILD_ROOT }}/container
           file: ${{ env.PADMIN_BUILD_ROOT }}/container/Dockerfile
           platforms: linux/amd64,linux/arm64
           pull: true
-          push: ${{ github.event_name != 'pull_request' }}
-          tags: ${{ steps.meta.outputs.tags }}
+          push: ${{ needs.resolve.outputs.should_push == 'true' }}
+          tags: ${{ steps.tags.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          provenance: ${{ needs.resolve.outputs.should_push == 'true' && 'mode=max' || 'false' }}
+          sbom: ${{ needs.resolve.outputs.should_push == 'true' }}
           cache-from: type=gha
           cache-to: type=gha,mode=max,ignore-error=true
+
+      - name: Verify published manifests and anonymous pull
+        id: verify
+        if: needs.resolve.outputs.should_push == 'true'
+        shell: bash
+        env:
+          IS_RELEASE: ${{ needs.resolve.outputs.is_release }}
+          PUBLISH_DOCKERHUB: ${{ needs.resolve.outputs.publish_dockerhub }}
+          GHCR_REPO: ${{ steps.tags.outputs.ghcr_repo }}
+          DOCKERHUB_REPO: ${{ env.DOCKERHUB_IMAGE }}
+          PRIMARY_TAG: ${{ steps.tags.outputs.primary_tag }}
+        run: |
+          set -euo pipefail
+
+          inspect_manifest() {
+            local image_ref="$1"
+            local digest
+            digest="$(docker buildx imagetools inspect "$image_ref" --format '{{.Manifest.Digest}}')"
+            if [ -z "$digest" ]; then
+              echo "::error::Failed to read manifest digest for ${image_ref}" >&2
+              exit 1
+            fi
+
+            docker buildx imagetools inspect "$image_ref" --raw | python3 -c '
+          import json, sys
+          data = json.load(sys.stdin)
+          platforms = {
+              (m.get("platform", {}).get("os"), m.get("platform", {}).get("architecture"))
+              for m in data.get("manifests", [])
+          }
+          missing = {("linux", "amd64"), ("linux", "arm64")} - platforms
+          if missing:
+              raise SystemExit(f"Missing expected platforms in manifest list: {sorted(missing)}")
+          '
+            printf '%s' "$digest"
+          }
+
+          ghcr_ref="${GHCR_REPO}:${PRIMARY_TAG}"
+          ghcr_digest="$(inspect_manifest "$ghcr_ref")"
+          echo "ghcr_digest=${ghcr_digest}" >> "$GITHUB_OUTPUT"
+
+          dockerhub_digest=""
+          if [ "$PUBLISH_DOCKERHUB" = "true" ]; then
+            dockerhub_ref="${DOCKERHUB_REPO}:${PRIMARY_TAG}"
+            dockerhub_digest="$(inspect_manifest "$dockerhub_ref")"
+            echo "dockerhub_digest=${dockerhub_digest}" >> "$GITHUB_OUTPUT"
+          fi
+
+          if [ "$IS_RELEASE" = "true" ]; then
+            anon_config="$(mktemp -d)"
+            trap 'rm -rf "$anon_config"' EXIT
+
+            # Verify anonymous pull from Docker Hub and run healthcheck on both architectures
+            for platform in linux/amd64 linux/arm64; do
+              DOCKER_CONFIG="$anon_config" docker pull --platform "$platform" "${DOCKERHUB_REPO}:${PRIMARY_TAG}"
+              cid="$(docker run -d --platform "$platform" -e PALPO_URL=http://palpo:8008 "${DOCKERHUB_REPO}:${PRIMARY_TAG}")"
+              healthy="false"
+              for _ in $(seq 1 10); do
+                if [ "$(docker inspect -f '{{.State.Running}}' "$cid")" = "true" ] && \
+                   docker exec "$cid" wget -q --spider http://127.0.0.1:8080/healthz >/dev/null 2>&1; then
+                  healthy="true"
+                  break
+                fi
+                sleep 1
+              done
+              if [ "$healthy" != "true" ]; then
+                docker logs "$cid" || true
+                docker rm -f "$cid" >/dev/null 2>&1 || true
+                echo "::error::Healthcheck smoke test failed for ${DOCKERHUB_REPO}:${PRIMARY_TAG} (${platform})" >&2
+                exit 1
+              fi
+              docker exec "$cid" nginx -t
+              docker rm -f "$cid" >/dev/null
+            done
+
+            # Verify anonymous pull from GHCR
+            DOCKER_CONFIG="$anon_config" docker pull "${ghcr_ref}"
+          fi
+
+      - name: Write workflow summary and update GitHub Release
+        if: needs.resolve.outputs.should_push == 'true'
+        shell: bash
+        env:
+          IS_RELEASE: ${{ needs.resolve.outputs.is_release }}
+          IS_PRERELEASE: ${{ needs.resolve.outputs.is_prerelease }}
+          PUBLISH_DOCKERHUB: ${{ needs.resolve.outputs.publish_dockerhub }}
+          RELEASE_TAG: ${{ needs.resolve.outputs.release_tag }}
+          PRIMARY_TAG: ${{ steps.tags.outputs.primary_tag }}
+          UPDATES_LATEST: ${{ steps.tags.outputs.updates_latest }}
+          FULL_SHA: ${{ steps.tags.outputs.full_sha }}
+          GHCR_REPO: ${{ steps.tags.outputs.ghcr_repo }}
+          GHCR_DIGEST: ${{ steps.verify.outputs.ghcr_digest }}
+          GHCR_TAGS: ${{ steps.tags.outputs.ghcr_tags }}
+          DOCKERHUB_DISPLAY_IMAGE: ${{ env.DOCKERHUB_DISPLAY_IMAGE }}
+          DOCKERHUB_DIGEST: ${{ steps.verify.outputs.dockerhub_digest }}
+          DOCKERHUB_TAGS: ${{ steps.tags.outputs.dockerhub_tags }}
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+
+          summary_file="$(mktemp)"
+          trap 'rm -f "$summary_file"' EXIT
+
+          {
+            if [ "$IS_RELEASE" = "true" ]; then
+              echo "### Container Images (${RELEASE_TAG})"
+              echo ""
+              echo "- **Release tag**: \`${RELEASE_TAG}\`"
+              echo "- **Commit**: \`${FULL_SHA}\`"
+              echo "- **Pre-release**: \`${IS_PRERELEASE}\`"
+              echo "- **Updates \`latest\`**: \`${UPDATES_LATEST}\`"
+              echo "- **Platforms**: \`linux/amd64\`, \`linux/arm64\`"
+              echo ""
+              echo "#### Pull Commands"
+              echo ""
+              echo '```bash'
+              echo "docker pull ${DOCKERHUB_DISPLAY_IMAGE}:${PRIMARY_TAG}"
+              echo "docker pull ${GHCR_REPO}:${PRIMARY_TAG}"
+              echo '```'
+              echo ""
+              echo "#### Pinned by Digest"
+              echo ""
+              echo '```bash'
+              echo "docker pull ${DOCKERHUB_DISPLAY_IMAGE}@${DOCKERHUB_DIGEST}"
+              echo "docker pull ${GHCR_REPO}@${GHCR_DIGEST}"
+              echo '```'
+              echo ""
+              echo "#### Manifest Digests"
+              echo ""
+              echo "| Registry | Image | Digest |"
+              echo "| --- | --- | --- |"
+              echo "| Docker Hub | \`${DOCKERHUB_DISPLAY_IMAGE}:${PRIMARY_TAG}\` | \`${DOCKERHUB_DIGEST}\` |"
+              echo "| GHCR | \`${GHCR_REPO}:${PRIMARY_TAG}\` | \`${GHCR_DIGEST}\` |"
+              echo ""
+              echo "#### Published Tags"
+              echo ""
+              while IFS= read -r t; do
+                [ -n "$t" ] && echo "- \`${t#docker.io/}\`"
+              done <<< "$DOCKERHUB_TAGS"
+              while IFS= read -r t; do
+                [ -n "$t" ] && echo "- \`${t}\`"
+              done <<< "$GHCR_TAGS"
+            else
+              echo "### GHCR Snapshot Image"
+              echo ""
+              echo "- **Commit**: \`${FULL_SHA}\`"
+              echo "- **Platforms**: \`linux/amd64\`, \`linux/arm64\`"
+              echo "- **Digest**: \`${GHCR_DIGEST}\`"
+              echo ""
+              echo '```bash'
+              echo "docker pull ${GHCR_REPO}:${PRIMARY_TAG}"
+              echo "docker pull ${GHCR_REPO}@${GHCR_DIGEST}"
+              echo '```'
+              echo ""
+              echo "#### Published Tags"
+              echo ""
+              while IFS= read -r t; do
+                [ -n "$t" ] && echo "- \`${t}\`"
+              done <<< "$GHCR_TAGS"
+            fi
+          } > "$summary_file"
+
+          cat "$summary_file" >> "$GITHUB_STEP_SUMMARY"
+
+          if [ "$IS_RELEASE" = "true" ]; then
+            current_body="$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json body --jq '.body')"
+            updated_body_file="$(mktemp)"
+            trap 'rm -f "$summary_file" "$updated_body_file"' EXIT
+
+            CURRENT_BODY="$current_body" SUMMARY_FILE="$summary_file" UPDATED_BODY_FILE="$updated_body_file" python3 - <<'PY'
+          import os
+          import re
+
+          start_marker = "<!-- padmin-docker-images:start -->"
+          end_marker = "<!-- padmin-docker-images:end -->"
+
+          with open(os.environ["SUMMARY_FILE"], "r", encoding="utf-8") as f:
+              section = f"{start_marker}\n{f.read().strip()}\n{end_marker}"
+
+          body = os.environ.get("CURRENT_BODY", "")
+          pattern = re.compile(
+              re.escape(start_marker) + r".*?" + re.escape(end_marker),
+              re.DOTALL,
+          )
+          if pattern.search(body):
+              updated = pattern.sub(lambda _: section, body, count=1)
+          else:
+              updated = f"{body.rstrip()}\n\n{section}\n" if body.strip() else f"{section}\n"
+
+          with open(os.environ["UPDATED_BODY_FILE"], "w", encoding="utf-8") as f:
+              f.write(updated)
+          PY
+
+            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --notes-file "$updated_body_file"
+          fi

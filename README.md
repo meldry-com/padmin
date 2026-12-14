@@ -50,6 +50,53 @@ The dev server runs at `http://localhost:8080` by default.
 
 ## Docker
 
+### Pull Prebuilt Images
+
+Multi-architecture images (`linux/amd64`, `linux/arm64`) are published to both **Docker Hub** and **GHCR** whenever a GitHub Release is published:
+
+```bash
+# Docker Hub (recommended for release deployments)
+docker pull meldry/padmin:0.2.0
+
+# GitHub Container Registry (identical multi-arch manifest)
+docker pull ghcr.io/meldry-com/padmin:0.2.0
+```
+
+Run a published image on port 9090 (the container listens on `8080` by default because it uses `nginxinc/nginx-unprivileged`):
+
+```bash
+docker run -p 9090:8080 \
+  -e PALPO_URL=http://your-palpo:8008 \
+  -e PASION_URL=http://your-pasion:7080 \
+  meldry/padmin:0.2.0
+```
+
+#### Pinning by Digest
+
+For reproducible deployments, pin the immutable manifest list digest shown in the GitHub Release notes or the `Docker` workflow summary:
+
+```bash
+docker pull meldry/padmin@sha256:<digest>
+docker pull ghcr.io/meldry-com/padmin@sha256:<digest>
+```
+
+#### Image Tag Policy
+
+| Trigger | Registries | Published Tags | Updates `latest`? |
+| --- | --- | --- | --- |
+| Stable GitHub Release (e.g. `v0.2.0`) | Docker Hub + GHCR | `v0.2.0`, `0.2.0`, `0.2`, `latest` | Yes |
+| Pre-release (e.g. `v0.2.0-rc.1` or marked pre-release) | Docker Hub + GHCR | `v0.2.0-rc.1`, `0.2.0-rc.1`, `sha-<short>` | No |
+| `main` branch push (snapshot) | GHCR only | `edge`, `main`, `sha-<short>` | No |
+
+#### Release Availability & Build Status
+
+- Publishing a GitHub Release automatically triggers the [`Docker`](.github/workflows/docker.yml) workflow.
+- Images are typically available on Docker Hub and GHCR within **10–15 minutes** after the release is published (following WASM build, runtime smoke tests, multi-arch push, and anonymous pull verification).
+- Check live build progress and published digests under the repository's **Actions → Docker** tab, in the job's **Workflow Summary**, and in the **Container Images** section appended to the GitHub Release page.
+- Maintainers can re-run a release publish idempotently via **Actions → Docker → Run workflow** by specifying the existing `release_tag`.
+
+### Build Locally
+
 ```bash
 # Build the Docker image
 powershell -File scripts/package-container.ps1
@@ -72,9 +119,17 @@ separately before building the runtime image.
 The nginx entrypoint also exposes `/healthz` for container and platform
 liveness checks.
 
-CI resolves Glory and Sapid Git sources at the commits in Cargo.lock, builds and tests the WASM on remote
-Linux runners, then smoke-tests and publishes the existing multi-platform image
-to GHCR and optional Docker Hub on the original push/tag triggers.
+CI resolves Glory and Sapid Git sources at the commits in `Cargo.lock`, builds and tests the WASM on remote
+Linux runners, runs runtime smoke tests, and publishes multi-platform (`linux/amd64`, `linux/arm64`) images with SBOM and provenance attestations. Release publishing requires valid Docker Hub credentials and fails explicitly if authentication or pushing fails.
+
+### Maintainer Guide: Rotating Docker Hub Tokens
+
+Release publishing uses a Docker Hub **Access Token** (never an account password) stored in GitHub Actions secrets (`DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN`, configured at the organization or repository level):
+
+1. In Docker Hub, open **Account Settings → Personal access tokens** and create a new token with **Read & Write** permissions scoped to `meldry/padmin`.
+2. Update the `DOCKERHUB_TOKEN` (and `DOCKERHUB_USERNAME` if changed) secret in GitHub Actions settings.
+3. Verify the new token by re-running the `Docker` workflow via `workflow_dispatch` with the latest published `release_tag` (re-runs are idempotent).
+4. Revoke the old access token in Docker Hub once the verification run succeeds.
 
 ## Credential rotation policy
 
