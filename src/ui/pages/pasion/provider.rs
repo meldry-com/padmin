@@ -405,80 +405,81 @@ pub(super) fn render(scope: &Scope) -> View {
     let mut inputs = Vec::new();
     let (issuer, input) = field(scope, "issuer");
     issuer.revise(|slot| *slot = defaults.issuer);
-    inputs.push(view().fill((label("issuer"), input)));
+    inputs.push(view().class("provider-field").fill(input));
     let (human_name, input) = field(scope, "human name");
     human_name.revise(|slot| *slot = defaults.human_name);
-    inputs.push(view().fill((label("human name"), input)));
+    inputs.push(view().class("provider-field").fill(input));
     let (brand_name, input) = field(scope, "brand name");
     brand_name.revise(|slot| *slot = defaults.brand_name);
-    inputs.push(view().fill((label("brand name"), input)));
+    inputs.push(view().class("provider-field").fill(input));
     let (client_id, input) = field(scope, "client id");
     client_id.revise(|slot| *slot = defaults.client_id);
-    inputs.push(view().fill((label("client id"), input)));
+    inputs.push(view().class("provider-field").fill(input));
     let (client_secret, input) = field(scope, "client secret");
     client_secret.revise(|slot| *slot = defaults.client_secret);
-    inputs.push(view().fill((label("client secret"), input.purpose(Purpose::Password))));
+    inputs.push(
+        view()
+            .class("provider-field")
+            .fill(input.purpose(Purpose::Password)),
+    );
     let (provider_scope, input) = field(scope, "scope");
     provider_scope.revise(|slot| *slot = defaults.scope);
-    inputs.push(view().fill((label("scope"), input)));
+    inputs.push(view().class("provider-field").fill(input));
     let (token_endpoint_auth_method, input) = field(scope, "token endpoint auth method");
     token_endpoint_auth_method.revise(|slot| *slot = defaults.token_endpoint_auth_method);
-    inputs.push(view().fill((label("token endpoint auth method"), input)));
+    inputs.push(view().class("provider-field").fill(input));
     let (token_endpoint_signing_alg, input) = field(scope, "token endpoint signing alg");
     token_endpoint_signing_alg.revise(|slot| *slot = defaults.token_endpoint_signing_alg);
-    inputs.push(view().fill((label("token endpoint signing alg"), input)));
+    inputs.push(view().class("provider-field").fill(input));
     let (id_token_signed_response_alg, input) = field(scope, "id token signed response alg");
     id_token_signed_response_alg.revise(|slot| *slot = defaults.id_token_signed_response_alg);
-    inputs.push(view().fill((label("id token signed response alg"), input)));
+    inputs.push(view().class("provider-field").fill(input));
     let (userinfo_signed_response_alg, input) = field(scope, "userinfo signed response alg");
     userinfo_signed_response_alg.revise(|slot| *slot = defaults.userinfo_signed_response_alg);
-    inputs.push(view().fill((label("userinfo signed response alg"), input)));
+    inputs.push(view().class("provider-field").fill(input));
     let (discovery_mode, input) = field(scope, "discovery mode");
     discovery_mode.revise(|slot| *slot = defaults.discovery_mode);
-    inputs.push(view().fill((label("discovery mode"), input)));
+    inputs.push(view().class("provider-field").fill(input));
     let (pkce_mode, input) = field(scope, "pkce mode");
     pkce_mode.revise(|slot| *slot = defaults.pkce_mode);
-    inputs.push(view().fill((label("pkce mode"), input)));
+    inputs.push(view().class("provider-field").fill(input));
     let (response_mode, input) = field(scope, "response mode");
     response_mode.revise(|slot| *slot = defaults.response_mode);
-    inputs.push(view().fill((label("response mode"), input)));
+    inputs.push(view().class("provider-field").fill(input));
     let (authorization_endpoint_override, input) = field(scope, "authorization endpoint override");
     authorization_endpoint_override.revise(|slot| *slot = defaults.authorization_endpoint_override);
-    inputs.push(view().fill((label("authorization endpoint override"), input)));
+    inputs.push(view().class("provider-field").fill(input));
     let (token_endpoint_override, input) = field(scope, "token endpoint override");
     token_endpoint_override.revise(|slot| *slot = defaults.token_endpoint_override);
-    inputs.push(view().fill((label("token endpoint override"), input)));
+    inputs.push(view().class("provider-field").fill(input));
     let (userinfo_endpoint_override, input) = field(scope, "userinfo endpoint override");
     userinfo_endpoint_override.revise(|slot| *slot = defaults.userinfo_endpoint_override);
-    inputs.push(view().fill((label("userinfo endpoint override"), input)));
+    inputs.push(view().class("provider-field").fill(input));
     let (jwks_uri_override, input) = field(scope, "jwks uri override");
     jwks_uri_override.revise(|slot| *slot = defaults.jwks_uri_override);
-    inputs.push(view().fill((label("jwks uri override"), input)));
+    inputs.push(view().class("provider-field").fill(input));
     let (additional_authorization_parameters, input) =
         field(scope, "additional authorization parameters");
     additional_authorization_parameters
         .revise(|slot| *slot = defaults.additional_authorization_parameters);
-    inputs.push(view().fill((
-        label("additional authorization parameters"),
-        input.multiline(true),
-    )));
+    inputs.push(view().class("provider-wide").fill(input.multiline(true)));
     let (ui_order, input) = field(scope, "ui order");
     ui_order.revise(|slot| *slot = defaults.ui_order);
-    inputs.push(view().fill((label("ui order"), input)));
+    inputs.push(view().class("provider-field").fill(input));
     let (on_backchannel_logout, input) = field(scope, "on backchannel logout");
     on_backchannel_logout.revise(|slot| *slot = defaults.on_backchannel_logout);
-    inputs.push(view().fill((label("on backchannel logout"), input)));
+    inputs.push(view().class("provider-field").fill(input));
     let (claims_imports, input) = field(scope, "claims imports");
     claims_imports.revise(|slot| *slot = defaults.claims_imports);
-    inputs.push(view().fill((label("claims imports"), input.multiline(true))));
+    inputs.push(view().class("provider-wide").fill(input.multiline(true)));
     let (clear_client_secret, input) =
         check_field(scope, "clear client secret", defaults.clear_client_secret);
-    inputs.push(view().fill(input));
+    inputs.push(view().class("provider-option").fill(input));
     let (fetch_userinfo, input) = check_field(scope, "fetch userinfo", defaults.fetch_userinfo);
-    inputs.push(view().fill(input));
+    inputs.push(view().class("provider-option").fill(input));
     let (forward_login_hint, input) =
         check_field(scope, "forward login hint", defaults.forward_login_hint);
-    inputs.push(view().fill(input));
+    inputs.push(view().class("provider-option").fill(input));
 
     let s = scope.clone();
     let rows_scope = s.clone();
@@ -624,7 +625,15 @@ pub(super) fn render(scope: &Scope) -> View {
                 }).enabled(r.map(|r|r.source.as_deref()!=Some("config")))
             ))
         }),
-        view().name("Provider configuration").fill((label("Provider configuration"),text().content(original.map(|p|p.as_ref().map(|p|format!("Editing {}",p.id)).unwrap_or_else(||"Creating a new provider".into()))),reset,view().fill(inputs),save))
+        view().class("provider-editor").name("Provider configuration").fill((
+            view().class("provider-heading").fill((
+                label("Provider configuration").kind(glory::render::TextKind::Heading(2)),
+                text().content(original.map(|p|p.as_ref().map(|p|format!("Editing {}",p.id)).unwrap_or_else(||"Creating a new provider".into()))),
+                reset,
+            )),
+            view().class("provider-fields").fill(inputs),
+            view().class("provider-save").fill(save.class("btn-primary")),
+        ))
     ))
 }
 #[cfg(test)]

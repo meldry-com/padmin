@@ -34,13 +34,6 @@ fn is_dark(theme: Cage<String>, system_dark: Cage<bool>) -> bool {
 
 pub fn app(scope: &Scope, initial: String) -> View {
     let ctx = context::install(scope);
-    let focus = ctx.focus_request;
-    let focus_scope = scope.clone();
-    scope.effect(move || {
-        if let Some(node) = focus.get() {
-            let _ = focus_scope.action(glory::render::Action::Focus(node));
-        }
-    });
     let route = scope.cage(initial);
     let verdict = scope.cage(0i32);
     let authenticated = scope.cage(false);
@@ -138,6 +131,11 @@ pub fn app(scope: &Scope, initial: String) -> View {
                     Command::Reverify => {
                         retry.revise(|v| *v = true);
                     }
+                    Command::CloseNotifications => {
+                        if ctx.notifications_open.get() {
+                            ctx.notifications_open.revise(|v| *v = false);
+                        }
+                    }
                     Command::Retire => {
                         crate::api::auth::retire_session();
                         ctx.queue(Command::Navigate("/login".into()));
@@ -146,14 +144,8 @@ pub fn app(scope: &Scope, initial: String) -> View {
                     Command::Key(_, _) if !admin.get() => continue,
                     Command::Key(key, now) => {
                         if key == "Escape" {
-                            ctx.help.revise(|v| *v = false);
-                        } else if key == "Tab" || key == "Shift+Tab" {
-                            if ctx.help.get() {
-                                ctx.focus_request
-                                    .revise(|v| *v = *ctx.dialog_focus.borrow());
-                            }
-                        } else if key == "?" {
-                            ctx.help.revise(|v| *v = !*v);
+                            ctx.notifications_open.revise(|v| *v = false);
+                            ctx.pending_key.borrow_mut().take();
                         } else if key == "g" {
                             *ctx.pending_key.borrow_mut() = Some(now);
                         } else {
@@ -228,7 +220,7 @@ pub fn app(scope: &Scope, initial: String) -> View {
     scope.effect(move || {
         if !admin.get() {
             shell_ctx.drawer.revise(|v| *v = false);
-            shell_ctx.help.revise(|v| *v = false);
+            shell_ctx.notifications_open.revise(|v| *v = false);
             shell_ctx.pending_key.borrow_mut().take();
         }
     });
@@ -314,16 +306,14 @@ pub fn app(scope: &Scope, initial: String) -> View {
     let language = ctx.language;
     let theme = ctx.theme;
     let dark = ctx.dark;
-    let contrast = ctx.contrast;
     let class = scope.bond(move || {
         format!(
-            "padmin {} {} {}",
+            "padmin {} {}",
             if is_dark(theme, dark) {
                 "dark"
             } else {
                 "light"
             },
-            if contrast.get() { "high-contrast" } else { "" },
             if !admin.get() {
                 "public-layout"
             } else {
@@ -352,7 +342,6 @@ pub fn app(scope: &Scope, initial: String) -> View {
                     .class("workspace")
                     .fill((header, view().role(Role::Main).class("main").fill(content))),
             )),
-        help(scope, &ctx),
         toast_panel(&ctx),
         text()
             .class("sr-only")
@@ -481,7 +470,6 @@ fn navigation(scope: &Scope, ctx: &Rc<Context>, route: Cage<String>) -> View {
 }
 fn header(scope: &Scope, ctx: &Rc<Context>, owner: Scope, logging_out: Cage<bool>) -> View {
     let language = ctx.language;
-    let contrast = ctx.contrast;
     let drawer = ctx.drawer;
     let collapsed = ctx.collapsed;
     let identity = ctx.identity;
@@ -553,28 +541,7 @@ fn header(scope: &Scope, ctx: &Rc<Context>, owner: Scope, logging_out: Cage<bool
                 storage::set_item("theme", next);
             }),
     );
-    let help = ctx.help;
-    head.fill((
-        notification_panel(scope, ctx),
-        widgets::action("High contrast", move || {
-            contrast.revise(|v| *v = !*v);
-            storage::set_item(
-                "high_contrast",
-                if contrast.get() { "true" } else { "false" },
-            );
-        }),
-        {
-            let ctx = ctx.clone();
-            widget(move |scope| {
-                let mounted = scope.mount_with(|| {
-                    widgets::action("Keyboard shortcuts", move || help.revise(|v| *v = !*v))
-                })?;
-                *ctx.help_origin.borrow_mut() = mounted.roots().first().copied();
-                scope.retain(mounted)
-            })
-        },
-        sign_out(owner, logging_out),
-    ))
+    head.fill((notification_panel(scope, ctx), sign_out(owner, logging_out)))
 }
 
 fn sign_out(owner: Scope, logging_out: Cage<bool>) -> widgets::LocalButton {
@@ -591,51 +558,10 @@ fn sign_out(owner: Scope, logging_out: Cage<bool>) -> widgets::LocalButton {
     })
     .enabled(logging_out.map(|v| !*v))
 }
-fn help(_scope: &Scope, ctx: &Rc<Context>) -> impl Widget {
-    let show = ctx.help;
-    let ctx = ctx.clone();
-    when(show, move || {
-        let ctx = ctx.clone();
-        widget(move |scope| {
-            let close_ctx = ctx.clone();
-            let close = widget(move |scope| {
-                let mounted = scope
-                    .mount_with(|| widgets::action("Close", move || show.revise(|v| *v = false)))?;
-                *close_ctx.dialog_focus.borrow_mut() = mounted.roots().first().copied();
-                scope.retain(mounted)
-            });
-            let dialog = view()
-                .role(Role::Dialog)
-                .name(widgets::localized(scope, "Keyboard shortcuts".into()))
-                .class("shortcut-help")
-                .fill((
-                    widgets::label("Keyboard shortcuts"),
-                    widgets::label(
-                        "g d: Dashboard · g u: Users · g r: Rooms · ?: Help · Escape: Close",
-                    ),
-                    close,
-                ));
-            let mounted = scope.mount_with(|| dialog)?;
-            scope.retain(mounted)?;
-            ctx.focus_request
-                .revise(|value| *value = *ctx.dialog_focus.borrow());
-            let weak = Rc::downgrade(&ctx);
-            scope.on_cleanup(move || {
-                if let Some(ctx) = weak.upgrade() {
-                    let _ = ctx
-                        .focus_request
-                        .try_revise(|v| *v = *ctx.help_origin.borrow());
-                    ctx.dialog_focus.borrow_mut().take();
-                }
-            })?;
-            Ok(())
-        })
-    })
-}
 fn notification_panel(scope: &Scope, ctx: &Rc<Context>) -> View {
     let items = ctx.notifications;
     let language = ctx.language;
-    let show = scope.cage(false);
+    let show = ctx.notifications_open;
     let caption = scope.bond(move || {
         format!(
             "{} ({})",
@@ -649,25 +575,49 @@ fn notification_panel(scope: &Scope, ctx: &Rc<Context>) -> View {
             .on(activate, move |_| show.revise(|v| *v = !*v)),
         when(show, move || {
             view().class("notification-list").fill((
-                widgets::action("Mark all read", move || {
-                    items.revise(|rows| {
-                        for row in rows {
-                            row.read = true;
-                        }
-                    })
+                view().class("notification-heading").fill((
+                    widgets::label("Notifications").kind(glory::render::TextKind::Heading(2)),
+                    when(items.map(|rows| rows.iter().any(|r| !r.read)), move || {
+                        widgets::action("Mark all read", move || {
+                            items.revise(|rows| {
+                                for row in rows {
+                                    row.read = true;
+                                }
+                            })
+                        })
+                    }),
+                )),
+                when(items.map(Vec::is_empty), || {
+                    widgets::label("No notifications").class("notification-empty")
                 }),
-                widgets::action("Clear notifications", move || items.revise(Vec::clear)),
-                each(
-                    items,
-                    |v| v.id,
-                    move |row, _| {
-                        text().content(
-                            row.map(|v| {
-                                format!("{} · {} · {}", v.timestamp, v.severity, v.message)
-                            }),
-                        )
-                    },
-                ),
+                when(items.map(|rows| !rows.is_empty()), move || {
+                    view().class("notification-history").fill((
+                        view().class("notification-rows").fill(each(
+                            items,
+                            |v| v.id,
+                            move |row, _| {
+                                view()
+                                    .class(row.map(|v| {
+                                        format!(
+                                            "notification-item {} {}",
+                                            if v.read { "read" } else { "unread" },
+                                            v.severity
+                                        )
+                                    }))
+                                    .fill((
+                                        text()
+                                            .class("notification-message")
+                                            .content(row.map(|v| v.message.clone())),
+                                        text()
+                                            .class("notification-time")
+                                            .content(row.map(|v| v.timestamp.clone())),
+                                    ))
+                            },
+                        )),
+                        widgets::action("Clear notifications", move || items.revise(Vec::clear))
+                            .class("notification-clear"),
+                    ))
+                }),
             ))
         }),
     ))

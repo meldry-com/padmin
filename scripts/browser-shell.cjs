@@ -54,7 +54,7 @@ async function checkSidebar(page) {
   await rows.click();
   await p.keyboard.press('Escape');
   assert.equal(await rows.getAttribute('aria-expanded'),'false');
-  for(const icon of ['.desktop-toggle','.theme-toggle','.notifications>button','.control-contrast','.control-shortcuts']){
+  for(const icon of ['.desktop-toggle','.theme-toggle','.notifications>button']){
    assert.equal(await p.locator('.header '+icon).evaluate(el=>getComputedStyle(el,'::before').width),'18px');
   }
   passed.push('Distinct sidebar icons and concise labels at root and under /admin, including compact and mobile layouts');
@@ -73,15 +73,15 @@ async function checkSidebar(page) {
   await p.getByRole('combobox',{name:'Language',exact:true}).click();await p.getByRole('option',{name:'English',exact:true}).click();await p.getByRole('heading',{name:'Create user',exact:true}).waitFor();
   passed.push('Language bindings update existing controls, preserving identity, value and UTF-16 selection');
   await button('Dark').click();await p.locator('.padmin.dark').waitFor();
-  await button('High contrast').click();await p.locator('.padmin.high-contrast').waitFor();
-  await button('High contrast').click();await button('Light').click();await p.locator('.padmin.light').waitFor();
+  await button('Light').click();await p.locator('.padmin.light').waitFor();
+  assert.equal(await button('High contrast').count(),0);
+  assert.equal(await button('Keyboard shortcuts').count(),0);
   await editor.focus();await p.keyboard.type('gu');assert.match(p.url(),/users\/create$/);
-  await button('Keyboard shortcuts').click();await p.getByRole('dialog',{name:'Keyboard shortcuts',exact:true}).waitFor();
-  await p.getByRole('button',{name:'Close',exact:true}).evaluate(el=>{if(document.activeElement!==el)throw Error('dialog focus did not enter');});
-  await p.keyboard.press('Tab');assert.equal(await p.getByRole('button',{name:'Close',exact:true}).evaluate(el=>document.activeElement===el),true);
-  await p.keyboard.press('Escape');await p.getByRole('dialog').waitFor({state:'detached'});await settle();assert.equal(await button('Keyboard shortcuts').evaluate(el=>document.activeElement===el),true);
+  await p.locator('.page h1').click();
+  await p.keyboard.press('?');await settle();
+  assert.equal(await p.getByRole('dialog').count(),0);
   await p.keyboard.type('gu');await p.waitForURL(h.baseURL+'/users');
-  passed.push('Theme, contrast, keyboard chords and editing-target exclusion');
+  passed.push('Theme, keyboard chords and editing-target exclusion');
   await p.waitForTimeout(5200);assert.match(await p.getByRole('link',{name:'Users',exact:true}).getAttribute('class'),/active/);const baseline=await stats();
   for(let i=0;i<12;i++){await h.navigate('/rooms');await h.navigate('/users');}
   for(let i=0;i<2;i++){for(const path of ['/pasion/accounts','/pasion/upstream-providers','/pasion/personal-sessions','/appservices','/registration-tokens'])await h.navigate(path);await h.navigate('/users');}
@@ -98,6 +98,40 @@ async function checkSidebar(page) {
   await h.navigate('/reports');
   for(let i=0;i<55;i++){await button('Refresh / Retry').click();await settle();}
   assert.equal((await stats()).notifications,50);
+  await button('Dark').click();await p.locator('.padmin.dark').waitFor();
+  const bell=p.locator('.notifications>button');
+  const menu=p.locator('.notification-list');
+  await bell.click();await menu.waitFor();
+  assert.equal(await menu.locator('.notification-item').count(),50);
+  await menu.screenshot({path:CACHE+'/notifications-populated.png'});
+  await button('Mark all read').click();
+  await button('Mark all read').waitFor({state:'detached'});
+  assert.equal(await menu.locator('.unread').count(),0);
+  await button('Clear notifications').click();
+  await menu.getByText('No notifications',{exact:true}).waitFor();
+  assert.equal(await menu.locator('button').count(),0);
+  await p.keyboard.press('Escape');await menu.waitFor({state:'detached'});
+  await h.navigate('/pasion/upstream-providers');
+  const form=p.locator('.provider-editor');
+  const fields=form.locator('.provider-field');
+  await fields.first().waitFor();
+  assert.equal(await form.getByText('issuer',{exact:true}).count(),1);
+  const heading=await p.locator('.page h1').boundingBox();
+  assert.ok(Math.abs((await form.boundingBox()).x-heading.x)<2);
+  assert.equal((await fields.nth(0).boundingBox()).y,(await fields.nth(1).boundingBox()).y);
+  await p.screenshot({path:CACHE+'/oauth-providers.png'});
+  await button('Save provider').scrollIntoViewIfNeeded();
+  await button('Save provider').waitFor();
+  await p.screenshot({path:CACHE+'/provider-actions.png'});
+  await p.setViewportSize({width:360,height:780});await settle();
+  assert.ok((await fields.nth(1).boundingBox()).y>(await fields.nth(0).boundingBox()).y);
+  assert.ok(await form.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  await bell.click();await menu.waitFor();
+  const box=await menu.boundingBox();
+  assert.ok(box.x>=0 && box.x+box.width<=360);
+  await p.screenshot({path:CACHE+'/notifications-mobile.png'});
+  await p.mouse.click(15,430);await menu.waitFor({state:'detached'});
+  passed.push('Provider fields align responsively and notification actions reflect unread and empty states');
   passed.push('Notification preferences act immediately; application history stays at 50 entries');
   await p.setViewportSize({width:390,height:844});await settle();
   assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2));
@@ -108,11 +142,13 @@ async function checkSidebar(page) {
   assert.equal(await p.getByRole('link',{name:'Users',exact:true}).getAttribute('href'),'/users');
   const popup=h.context.waitForEvent('page');await p.getByRole('link',{name:'Rooms',exact:true}).click({modifiers:['Control']});const tab=await popup;await tab.waitForLoadState();assert.match(tab.url(),/rooms$/);await tab.close();assert.match(p.url(),/users$/);
   passed.push('Mobile drawer closes after navigation/backdrop; modified links open a separate tab without changing the current route');
-  await button('Keyboard shortcuts').click();await p.getByRole('dialog',{name:'Keyboard shortcuts',exact:true}).waitFor();
+  await p.locator('.notifications>button').click();
+  await p.locator('.notification-list').waitFor();
   await p.evaluate(async()=>{const app=await import('/pkg/padmin.js');app.unmount();if(app.stats()!=='null')throw Error('not unmounted');app.mount();});
-  await p.getByRole('heading',{name:'Sign in to Padmin',exact:true}).waitFor();
+  await p.locator('.sidebar').waitFor();
+  assert.equal(await p.locator('.notification-list').count(),0);
   await p.goto(h.baseURL+'/unknown-path');await p.getByRole('heading',{name:'Page not found',exact:true}).waitFor();await p.getByText('404',{exact:true}).waitFor();await button('Go to Dashboard').click();await p.waitForURL(h.baseURL+'/');
-  passed.push('Narrow layout has no page overflow; unmount removes state and remount requires real authentication');
+  passed.push('Narrow layout has no page overflow; remount revalidates the tab session and resets open panels');
   h.assertNoErrors();fs.writeFileSync(CACHE+'/browser-shell-results.json',JSON.stringify({passed,baseline,after,errors:h.errors},null,2));console.log(passed.join('\n'));
  }finally{await h.close();}
 })().then(()=>process.exit(0)).catch(e=>{console.error(e);process.exit(1);});
