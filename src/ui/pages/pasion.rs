@@ -9,6 +9,7 @@ use std::{future::Future, rc::Rc};
 
 mod account;
 mod provider;
+mod registration;
 
 pub fn render(scope: &Scope, route: &crate::router::Route) -> View {
     match route.path.as_str() {
@@ -329,6 +330,7 @@ fn accounts(scope: &Scope) -> View {
     page("Users")
         .class("page list-page accounts-list")
         .fill(super::users::user_tabs(scope, "/pasion/accounts"))
+        .fill(registration::panel(scope))
         .fill(invitations(scope))
         .fill((
             label(

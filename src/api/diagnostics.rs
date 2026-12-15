@@ -46,7 +46,7 @@ fn registration_summary(config: &serde_json::Value, delegated: bool) -> String {
     }
     lines.push(
         if delegated {
-            "Manage registration in workspace settings or sign-in settings."
+            "Manage registration in Users → Sign-in accounts on supported Pasion servers."
         } else {
             "Manage registration in palpo.toml."
         }

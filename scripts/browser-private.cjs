@@ -35,6 +35,20 @@ async function verify() {
   h.route('GET',/\/api\/admin\/v1\/users\/louise$/,()=>account('louise'));
   h.route('POST',/\/users\/louise\/reset-password$/,()=>({json:{sessions_terminated:0}}));
   h.route('GET', /\/api\/admin\/v1\/users$/,()=>({json:{data:[account('louise').json.data],meta:{count:1}}}));
+  let policyMode = null, revision = 0, legacy = true;
+  const policy = () => ({
+    registration_mode: policyMode || 'open', override_mode: policyMode, revision,
+    password_login_enabled:true, password_registration_enabled:policyMode!=='closed',
+    registration_token_required:policyMode==='invite_only'
+  });
+  const policyPath = /\/api\/admin\/v1\/registration-policy$/;
+  h.route('GET',policyPath,()=>legacy ? missing : {json:policy()});
+  h.route('PATCH',policyPath,r=>{
+    if (r.body.revision!==revision) return {status:409,json:{error:'conflict'}};
+    revision++;
+    policyMode = r.body.registration_mode==='inherit' ? null : r.body.registration_mode;
+    return {json:policy()};
+  });
   let readiness = 200;
   h.route('GET', '/_palpo/admin/v1/readiness', () => readiness === 404
     ? {status:404, json:{errcode:'M_UNRECOGNIZED'}}
@@ -43,9 +57,7 @@ async function verify() {
           supervised_workers_healthy:true,outbound_worker:{ready:true,restart_count:0}},
         federation_enabled:false,private_room_creation:true
     }});
-  h.route('GET', /\/api\/admin\/v1\/site-config$/, () => ({json:{
-    registration_mode:'invite_only', password_registration_enabled:true, registration_token_required:true
-  }}));
+  h.route('GET', /\/api\/admin\/v1\/site-config$/, () => ({json:policy()}));
   h.route('GET', '/_missing/status', () => ({status:404, json:{errcode:'M_UNRECOGNIZED'}}));
   let issued;
   h.route('POST', /\/api\/admin\/v1\/user-registration-tokens$/, request => {
@@ -73,6 +85,35 @@ async function verify() {
     await h.navigate('/pasion/accounts');
     await page.locator('.list-pagination').getByText('1 result',{exact:true}).waitFor();
     assert.equal(await page.getByText(/Total matching accounts/).count(),0);
+    const mode = page.getByRole('combobox',{name:'Registration mode'});
+    const save = button('Save registration');
+    const reload = button('Reload registration');
+    await status('This Pasion version does not support');
+    assert.ok(await save.isDisabled());
+    legacy = false;
+    await reload.click();
+    await page.getByText(/Public registration is open/).first().waitFor();
+    const choose = async name => {
+      await mode.click();
+      await page.getByRole('option',{name,exact:true}).click();
+      page.once('dialog',d=>d.accept());
+      await save.click();
+    };
+    await choose('Closed');
+    await status('Registration policy saved');
+    assert.equal(policyMode,'closed');
+    revision++;
+    await choose('Open');
+    await status('Registration changed elsewhere');
+    assert.ok(await save.isDisabled());
+    await reload.click();
+    await page.getByText(/Public registration is closed/).first().waitFor();
+    await choose('Server default');
+    await page.getByText(/Public registration is open/).first().waitFor();
+    assert.equal(policyMode,null);
+    await choose('Invitation only');
+    await page.getByText(/New members need a valid invitation/).first().waitFor();
+    assert.equal(policyMode,'invite_only');
     const hide = button('Hide invitation link');
     assert.equal(await hide.count(),0);
     const revoke = button('Revoke invitation');
