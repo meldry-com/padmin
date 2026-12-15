@@ -224,3 +224,14 @@
   .padmin .page.list-page > .page-actions { grid-column: 1 / -1; grid-row: 3; flex-wrap: wrap; }
   .padmin .page.list-page > .page-description { grid-column: 1 / -1; }
 }
+
+.padmin .registration-policy {
+  grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 16px; align-items: center;
+}
+.padmin .registration-copy { flex: 1 1 300px; display: grid; gap: 6px; min-width: 0; color: hsl(var(--muted-foreground)); }
+.padmin .registration-copy h2 { margin: 0; font-size: 16px; color: hsl(var(--foreground)); }
+.padmin .registration-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.padmin .registration-actions .sapid-select-shell { width: 182px !important; }
+@container (max-width: 540px) {
+  .padmin .registration-actions, .padmin .registration-actions .sapid-select-shell { width: 100% !important; }
+}

@@ -679,6 +679,63 @@ pub async fn pasion_publish_template(data: serde_json::Value) -> Result<(), Http
 
 // ── Site Config ────────────────────────────────────────────────────────────
 
+#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
+pub struct RegistrationPolicy {
+    pub registration_mode: Option<String>,
+    pub override_mode: Option<String>,
+    pub revision: i64,
+    pub password_login_enabled: bool,
+    pub password_registration_enabled: bool,
+    pub registration_token_required: bool,
+}
+
+impl RegistrationPolicy {
+    pub fn selection(&self) -> &str {
+        self.override_mode.as_deref().unwrap_or("inherit")
+    }
+
+    pub fn update_body(&self, mode: &str) -> Result<String, HttpError> {
+        if !matches!(mode, "open" | "closed" | "invite_only" | "inherit") {
+            return Err(HttpError::message("Unknown registration mode"));
+        }
+        if mode == "invite_only" && !self.password_login_enabled {
+            return Err(HttpError::message("Invitations require password login"));
+        }
+        Ok(serde_json::json!({"registration_mode":mode,"revision":self.revision}).to_string())
+    }
+}
+
+pub async fn registration_policy() -> Result<RegistrationPolicy, HttpError> {
+    pasion_fetch("/registration-policy", "GET", None).await
+}
+
+pub async fn update_registration_policy(
+    policy: &RegistrationPolicy,
+    mode: &str,
+) -> Result<RegistrationPolicy, HttpError> {
+    let body = policy.update_body(mode)?;
+    pasion_fetch("/registration-policy", "PATCH", Some(body)).await
+}
+
+#[test]
+fn registration_updates_are_versioned_and_explicit() {
+    let policy:RegistrationPolicy = serde_json::from_value(serde_json::json!({
+        "registration_mode":null, "override_mode":null, "revision":7,
+        "password_login_enabled":false, "password_registration_enabled":false, "registration_token_required":false
+    })).unwrap();
+    assert_eq!(policy.selection(), "inherit");
+    assert!(policy.update_body("invite_only").is_err());
+    assert!(policy.update_body("").is_err());
+    for mode in ["open", "closed", "inherit"] {
+        let body: serde_json::Value =
+            serde_json::from_str(&policy.update_body(mode).unwrap()).unwrap();
+        assert_eq!(
+            body,
+            serde_json::json!({"registration_mode":mode,"revision":7})
+        );
+    }
+}
+
 pub async fn pasion_get_site_config() -> Result<serde_json::Value, HttpError> {
     pasion_fetch("/site-config", "GET", None).await
 }
