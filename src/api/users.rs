@@ -262,7 +262,7 @@ pub async fn create_member(
     let name = local_member(id)?;
     if data.threepids.iter().any(|entry| entry.medium != "email") {
         return Err(HttpError::message(
-            "Create the Pasion account without a phone number",
+            "Create the sign-in account without a phone number",
         ));
     }
     let home = crate::utils::config::get_home_server()
@@ -272,7 +272,7 @@ pub async fn create_member(
     invalidate_user_related_caches();
     let incomplete = |e: HttpError| {
         HttpError::message(format!(
-            "Account {name} created. Finish setup in Pasion Local Accounts. {e}"
+            "Account {name} created. Finish setup under Users → Sign-in accounts. {e}"
         ))
     };
     let mut patch = serde_json::json!({});

@@ -128,8 +128,7 @@ pub(super) fn page_options(
 ) -> glory::ui::View {
     view().class("page-size-control").fill((
         w::label("Rows:"),
-        sapid::native_select(key.replace('.', "-"))
-            .unstyled()
+        crate::ui::widgets::select(key.replace('.', "-"))
             .name("Rows per page")
             .value(size.map(|n| Some(n.to_string())))
             .options(
@@ -187,6 +186,28 @@ pub(super) fn collection_window<T: Clone + 'static>(
         .enabled(data.map(move |rows| offset.get() + 25 < rows.len())),
     ));
     (visible, controls)
+}
+
+pub(super) fn user_tabs(scope: &Scope, current: &str) -> glory::ui::View {
+    let tabs = [
+        ("/users", "Local users"),
+        ("/users/known", "Known users"),
+        ("/pasion/accounts", "Sign-in accounts"),
+    ];
+    view().class("list-tabs user-tabs").fill(
+        tabs.into_iter()
+            .map(|(path, caption)| {
+                link()
+                    .target(crate::utils::config::app_path(path))
+                    .label(w::localized(scope, caption.into()))
+                    .class(if current == path {
+                        "tab-active"
+                    } else {
+                        "tab-link"
+                    })
+            })
+            .collect::<Vec<_>>(),
+    )
 }
 
 pub fn render(scope: &glory::ui::Scope, route: &crate::router::Route) -> glory::ui::View {
@@ -491,22 +512,19 @@ fn list(scope: &glory::ui::Scope) -> glory::ui::View {
             write(selection, Vec::new());
             write(rows, missing);
             Ok(format!(
-                "{count} without Pasion accounts on this page. Search / refresh restores all rows."
+                "{count} without sign-in accounts on this page. Search / refresh restores all rows."
             ))
         },
     );
     let mut out =
         w::page("Users").class("page list-page users-list").fill((
-            w::label("Manage Matrix users").class("page-description"),
+            w::label("Manage local profiles, rooms and devices.").class("page-description"),
             view().class("page-actions").fill((
                 w::action("Import CSV", move || import_open.revise(|v| *v = !*v)),
                 w::action("Export CSV", move || export_open.revise(|v| *v = !*v)),
                 w::action("Create user", || crate::ui::navigate("/users/create")),
             )),
-            view().class("list-tabs").fill((
-                w::label("Local accounts").class("tab-active"),
-                w::action("Known users", || crate::ui::navigate("/users/known")),
-            )),
+            user_tabs(scope, "/users"),
             view().class("list-toolbar").fill((
                 search_input,
                 page_options(size, page, busy, "users.size", load.clone()),
@@ -726,7 +744,7 @@ fn create(scope: &glory::ui::Scope) -> glory::ui::View {
         when(has_pasion, || {
             view().fill((
                 w::label("Regular members use the configured sign-in service. Bot and support accounts are created only in Matrix.").class("form-description"),
-                w::action("Open Pasion Local Accounts", || crate::ui::navigate("/pasion/accounts")),
+                w::action("Manage sign-in accounts", || crate::ui::navigate("/pasion/accounts")),
             ))
         }),
     ).fill((
@@ -759,8 +777,7 @@ fn create(scope: &glory::ui::Scope) -> glory::ui::View {
         toggle(scope, "Locked account", locked).class("setting-toggle"),
         view().class("field full-width").fill((
             w::label("User type").class("field-label"),
-            sapid::native_select("user-type")
-                .unstyled()
+            crate::ui::widgets::select("user-type")
                 .name("User type")
                 .value(kind.map(|value| Some(value.clone())))
                 .options([
@@ -780,7 +797,7 @@ fn create(scope: &glory::ui::Scope) -> glory::ui::View {
         out = out.fill(toggle(scope, "Administrator", admin));
     } else {
         out = out.fill(w::label(
-            "Administrator status is owned by Pasion; manage it on the Pasion account.",
+            "Manage administrator privileges on the linked sign-in account.",
         ));
     }
     let context = crate::ui::context::get(scope);
@@ -966,83 +983,109 @@ fn known(scope: &glory::ui::Scope) -> glory::ui::View {
         })
     };
     load();
-    let mut out = w::page("Known users").fill((
-        w::label("Remote users are read only; account changes belong to their home server."),
-        search_input,
-        server_input,
-        page_options(size, page, busy, "known.size", load.clone()),
-        w::status(message),
-        w::action("Search / refresh", {
-            let load = load.clone();
-            move || {
-                if !busy.get() {
-                    write(page, 1);
-                    write(filters, (search.get(), server.get()));
-                    load();
+    let change_origin = load.clone();
+    let change_order = load.clone();
+    w::page("Users").class("page list-page known-users").fill((
+        w::label("Remote users are read only; account changes belong to their home server.")
+            .class("page-description"),
+        user_tabs(scope, "/users/known"),
+        view().class("known-filters").fill((
+            search_input,
+            server_input,
+            page_options(size, page, busy, "known.size", load.clone()),
+            w::action("Search / refresh", {
+                let load = load.clone();
+                move || {
+                    if !busy.get() {
+                        write(page, 1);
+                        write(filters, (search.get(), server.get()));
+                        load();
+                    }
                 }
-            }
-        }),
-    ));
-    for (label, value) in [
-        ("All origins", known_users::Origin::All),
-        ("Local users", known_users::Origin::Local),
-        ("Remote users", known_users::Origin::Remote),
-    ] {
-        let load = load.clone();
-        out = out.fill(w::action(label, move || {
-            if !busy.get() {
-                write(origin, value);
-                write(filters, (search.get(), server.get()));
-                write(page, 1);
-                load();
-            }
-        }));
-    }
-    for (label, key) in [
-        ("Sort by user ID", "user_id"),
-        ("Sort by room count", "total_rooms"),
-        ("Sort by membership time", "last_membership_at"),
-        ("Sort by server name", "server_name"),
-        ("Sort by joined rooms", "joined_rooms"),
-    ] {
-        let load = load.clone();
-        out = out.fill(w::action(label, move || {
-            if !busy.get() {
-                write(order, key.into());
-                write(page, 1);
-                load();
-            }
-        }));
-    }
-    out.fill((
-        w::action("Reverse sort", {
-            let load = load.clone();
-            move || {
-                if !busy.get() {
-                    descending.revise(|v| *v = !*v);
-                    write(page, 1);
-                    load();
+            }),
+        )),
+        view().class("known-controls").fill((
+            w::select("known-origin")
+                .name("User origin")
+                .value(origin.map(|value| {
+                    Some(
+                        match value {
+                            known_users::Origin::All => "all",
+                            known_users::Origin::Local => "local",
+                            known_users::Origin::Remote => "remote",
+                        }
+                        .into(),
+                    )
+                }))
+                .options([
+                    sapid::select_option("all", "All origins"),
+                    sapid::select_option("local", "Local users"),
+                    sapid::select_option("remote", "Remote users"),
+                ])
+                .on_value_change(move |value| {
+                    if !busy.get() {
+                        write(
+                            origin,
+                            match value.as_deref() {
+                                Some("local") => known_users::Origin::Local,
+                                Some("remote") => known_users::Origin::Remote,
+                                _ => known_users::Origin::All,
+                            },
+                        );
+                        write(filters, (search.get(), server.get()));
+                        write(page, 1);
+                        change_origin();
+                    }
+                }),
+            w::select("known-sort")
+                .name("Sort field")
+                .value(order.map(|v| Some(v.clone())))
+                .options([
+                    sapid::select_option("user_id", "User ID"),
+                    sapid::select_option("total_rooms", "Room count"),
+                    sapid::select_option("last_membership_at", "Membership time"),
+                    sapid::select_option("server_name", "Server name"),
+                    sapid::select_option("joined_rooms", "Joined rooms"),
+                ])
+                .on_value_change(move |value| {
+                    if let Some(key) = value.filter(|_| !busy.get()) {
+                        write(order, key);
+                        write(page, 1);
+                        change_order();
+                    }
+                }),
+            w::action("Reverse sort", {
+                let load = load.clone();
+                move || {
+                    if !busy.get() {
+                        descending.revise(|v| *v = !*v);
+                        write(page, 1);
+                        load();
+                    }
                 }
-            }
-        }),
-        w::action("Previous page", {
-            let load = load.clone();
-            move || {
-                if !busy.get() && page.get() > 1 {
-                    page.revise(|p| *p -= 1);
-                    load();
+            }),
+        )),
+        view().class("list-pagination").fill((
+            w::status(message),
+            w::action("Previous page", {
+                let load = load.clone();
+                move || {
+                    if !busy.get() && page.get() > 1 {
+                        page.revise(|p| *p -= 1);
+                        load();
+                    }
                 }
-            }
-        }),
-        w::action("Next page", {
-            let load = load.clone();
-            move || {
-                if !busy.get() && page.get() * size.get() < total.get() {
-                    page.revise(|p| *p += 1);
-                    load();
+            }),
+            w::action("Next page", {
+                let load = load.clone();
+                move || {
+                    if !busy.get() && page.get() * size.get() < total.get() {
+                        page.revise(|p| *p += 1);
+                        load();
+                    }
                 }
-            }
-        }),
+            }),
+        )),
         each(
             rows,
             |u| u.user_id.clone(),
@@ -1164,7 +1207,7 @@ fn detail(scope: &glory::ui::Scope, id: String) -> glory::ui::View {
                         Ok(false) => "Local Matrix authentication".into(),
                         Err(e) => format!("Account authority unavailable. {e}"),
                         Ok(true) => match api::pasion_account_for(&user.id).await {
-                            Ok(Some(_)) => "Pasion account linked".into(),
+                            Ok(Some(_)) => "Sign-in account linked".into(),
                             Ok(None) => {
                                 write(
                                     can_link,
@@ -1174,9 +1217,9 @@ fn detail(scope: &glory::ui::Scope, id: String) -> glory::ui::View {
                                         && !user.user.suspended
                                         && !user.user.is_guest,
                                 );
-                                "Pasion account not linked".into()
+                                "Sign-in account not linked".into()
                             }
-                            Err(e) => format!("Cannot check Pasion account. {e}"),
+                            Err(e) => format!("Cannot check sign-in account. {e}"),
                         },
                     };
                     write(link_status, status);
@@ -1238,11 +1281,11 @@ fn detail(scope: &glory::ui::Scope, id: String) -> glory::ui::View {
         let target = id.clone();
         let link = operation(
             scope,
-            "Link Pasion account",
+            "Link sign-in account",
             busy,
             message,
             Some(&format!(
-                "Have you verified the identity of {id}? Link this existing account, then set a password in Pasion."
+                "Have you verified the identity of {id}? Link this user, then set a password on the sign-in account."
             )),
             move || {
                 let target = target.clone();
@@ -1269,7 +1312,7 @@ fn detail(scope: &glory::ui::Scope, id: String) -> glory::ui::View {
                 .fill(link),
             operation(
                 scope,
-                "Open Pasion account",
+                "Open sign-in account",
                 busy,
                 message,
                 None,
@@ -1280,7 +1323,7 @@ fn detail(scope: &glory::ui::Scope, id: String) -> glory::ui::View {
                         let account =
                             crate::api::pasion::pasion_get_user_by_username(username).await?;
                         crate::ui::navigate(&path("/pasion/accounts", &account.id));
-                        Ok("Opening Pasion account".into())
+                        Ok("Opening sign-in account".into())
                     }
                 },
             ),
@@ -1885,7 +1928,7 @@ fn import_panel(scope: &glory::ui::Scope) -> glory::ui::View {
     let busy = scope.cage(false);
     let message = scope.cage(String::new());
     let preview = scope.cage(String::new());
-    view().class("panel").fill((w::label("Import users from CSV"),w::label("Passwords left blank are generated securely. Pasion owns administrator privileges when configured. Maximum 5,000 rows."),csv_input.multiline(true),w::status(preview),w::status(message),w::action("Validate import",move||{write(preview,match import_rows(&csv.get()){Ok(rows)=>format!("{} rows; {} administrators; {} generated passwords",rows.len(),rows.iter().filter(|r|r.admin).count(),rows.iter().filter(|r|r.password.is_empty()).count()),Err(e)=>e.to_string()});}),operation(scope,"Import users",busy,message,Some("Create these user accounts from the CSV? Existing users will be skipped, never overwritten."),move||async move{
+    view().class("panel").fill((w::label("Import users from CSV"),w::label("Passwords left blank are generated securely. Manage administrator privileges through sign-in accounts when configured. Maximum 5,000 rows."),csv_input.multiline(true),w::status(preview),w::status(message),w::action("Validate import",move||{write(preview,match import_rows(&csv.get()){Ok(rows)=>format!("{} rows; {} administrators; {} generated passwords",rows.len(),rows.iter().filter(|r|r.admin).count(),rows.iter().filter(|r|r.password.is_empty()).count()),Err(e)=>e.to_string()});}),operation(scope,"Import users",busy,message,Some("Create these user accounts from the CSV? Existing users will be skipped, never overwritten."),move||async move{
         let rows = import_rows(&csv.get())?;
         let delegated = api::delegated_accounts().await?;
         let mut created = 0;

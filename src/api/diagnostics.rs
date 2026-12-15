@@ -18,7 +18,7 @@ fn check(name: &str, endpoint: &str, outcome: impl Into<String>) -> Diagnostic {
 fn registration_summary(config: &serde_json::Value, delegated: bool) -> String {
     let mode = match config["registration_mode"].as_str() {
         Some("invite_only") => {
-            "Invitation required. Use Pasion accounts to issue a single-use link."
+            "Invitation required. Go to Users → Sign-in accounts to issue a single-use link."
         }
         Some("closed") => "Closed to self-registration. Administrators can create accounts.",
         Some("open") => "Open subject to the enabled sign-up methods.",
@@ -46,7 +46,7 @@ fn registration_summary(config: &serde_json::Value, delegated: bool) -> String {
     }
     lines.push(
         if delegated {
-            "Manage registration in workspace settings or Pasion account configuration."
+            "Manage registration in workspace settings or sign-in settings."
         } else {
             "Manage registration in palpo.toml."
         }

@@ -52,7 +52,8 @@ const {closeOwnedBrowser}=require('./fixture-harness.cjs');
   await page.getByRole('button',{name:'Create user',exact:true}).first().waitFor();results.push('Users route mounted');
   await page.goBack();await page.getByRole('heading',{name:'Dashboard',exact:true}).waitFor();results.push('Browser back restores route');
   for(const path of ['/rooms','/media','/reports','/destinations','/registration-tokens','/appservices','/auth-status','/server-status','/server-actions','/server-notices','/server-notifications','/settings/notifications','/pasion/accounts','/pasion/audit-log','/pasion/oauth2-sessions','/pasion/personal-sessions','/pasion/connector-health','/pasion/upstream-providers','/pasion/upstream-links','/pasion/notification-channels','/pasion/notification-templates']) {
-   await page.locator(`.sidebar a[href="${prefix+path}"]`).click();
+   if(path==='/pasion/accounts')await page.locator(`.sidebar a[href="${prefix}/users"]`).click();
+   await page.locator(`.sidebar a[href="${prefix+path}"],.user-tabs a[href="${prefix+path}"]`).click();
    await page.waitForURL('**'+path);
    await page.waitForTimeout(125);
    assert.equal(await page.locator('.page').count(),1,path);

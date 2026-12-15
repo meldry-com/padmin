@@ -39,7 +39,16 @@ async function createHarness(options={}) {
  const handlers=[];
  function route(method,match,handler){handlers.push({method,match,handler});}
  const result={page,context,browser,requests,errors,unhandled,state,baseURL,prefix,route,dir,
-  async navigate(p){if(await page.getByRole('dialog').filter({visible:true}).count()){await page.keyboard.press('Escape');}if(p==='/users/create'){await page.getByRole('link',{name:'Users',exact:true}).click();await page.getByRole('button',{name:'Create user',exact:true}).first().click();await page.waitForURL(baseURL+p);return;}const target=page.locator(`.sidebar a[href="${new URL(baseURL+p).pathname}"]`);if(await target.count())await target.click();else await page.goto(baseURL+p);await page.waitForURL(baseURL+p);},
+  async navigate(p){
+   if(await page.getByRole('dialog').filter({visible:true}).count())await page.keyboard.press('Escape');
+   if(['/users/create','/users/known','/pasion/accounts'].includes(p)){
+    await page.locator(`.sidebar a[href="${new URL(baseURL+'/users').pathname}"]`).click();
+    if(p==='/users/create')await page.getByRole('button',{name:'Create user',exact:true}).first().click();
+    else await page.locator(`.user-tabs a[href="${new URL(baseURL+p).pathname}"]`).click();
+    await page.waitForURL(baseURL+p);
+    return;
+   }
+   const target=page.locator(`.sidebar a[href="${new URL(baseURL+p).pathname}"]`);if(await target.count())await target.click();else await page.goto(baseURL+p);await page.waitForURL(baseURL+p);},
   async login(){await page.goto(baseURL+'/login');await page.getByRole('button',{name:'Sign in',exact:true}).click();await page.getByRole('heading',{name:'Dashboard',exact:true}).waitFor({timeout:20000});assert.equal(state.exchanges,1);},
   async close(){await closeOwnedBrowser(browserServer,browser);},
   assertNoErrors(){assert.deepEqual(errors,[]);},

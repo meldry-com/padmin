@@ -355,12 +355,30 @@ fn navigation(scope: &Scope, ctx: &Rc<Context>, route: Cage<String>) -> View {
     const SECTIONS: &[(&str, &[NavItem])] = &[
         ("", &[("/", "Dashboard", "layout-dashboard")]),
         (
-            "Identity",
+            "Users & access",
             &[
                 ("/users", "Users", "users"),
-                ("/users/known", "Known Users", "user"),
                 ("/registration-tokens", "Registration Tokens", "key"),
                 ("/auth-status", "Auth Status", "shield"),
+                ("/pasion/audit-log", "Audit Log", "scroll-text"),
+            ],
+        ),
+        (
+            "Sign-in & sessions",
+            &[
+                ("/pasion/oauth2-sessions", "OAuth2 Sessions", "lock"),
+                (
+                    "/pasion/personal-sessions",
+                    "Personal Sessions",
+                    "fingerprint",
+                ),
+                ("/pasion/upstream-providers", "Identity Providers", "server"),
+                ("/pasion/upstream-links", "Linked Identities", "link"),
+                (
+                    "/pasion/connector-health",
+                    "Connector Health",
+                    "heart-pulse",
+                ),
             ],
         ),
         (
@@ -376,6 +394,7 @@ fn navigation(scope: &Scope, ctx: &Rc<Context>, route: Cage<String>) -> View {
             &[
                 ("/destinations", "Destinations", "globe"),
                 ("/media", "Media", "image"),
+                ("/appservices", "App Services", "plug"),
             ],
         ),
         (
@@ -383,43 +402,24 @@ fn navigation(scope: &Scope, ctx: &Rc<Context>, route: Cage<String>) -> View {
             &[
                 ("/server-status", "Server Status", "activity"),
                 ("/server-actions", "Server Actions", "terminal"),
-                ("/server-notifications", "Server Notifications", "bell"),
-                ("/appservices", "App Services", "plug"),
             ],
         ),
         (
-            "Pasion",
+            "Notifications",
             &[
-                ("/pasion/accounts", "Accounts", "user-check"),
-                ("/pasion/audit-log", "Audit Log", "scroll-text"),
-                ("/pasion/oauth2-sessions", "OAuth2 Sessions", "lock"),
-                (
-                    "/pasion/personal-sessions",
-                    "Personal Sessions",
-                    "fingerprint",
-                ),
-                ("/pasion/upstream-providers", "Upstream Providers", "server"),
-                ("/pasion/upstream-links", "Upstream Links", "link"),
-                (
-                    "/pasion/notification-templates",
-                    "Notification Templates",
-                    "edit",
-                ),
-                (
-                    "/pasion/connector-health",
-                    "Connector Health",
-                    "heart-pulse",
-                ),
+                ("/server-notifications", "Server Notifications", "bell"),
                 (
                     "/pasion/notification-channels",
                     "Notification Channels",
                     "mail",
                 ),
+                (
+                    "/pasion/notification-templates",
+                    "Notification Templates",
+                    "edit",
+                ),
+                ("/settings/notifications", "Preferences", "settings"),
             ],
-        ),
-        (
-            "Settings",
-            &[("/settings/notifications", "Notifications", "settings")],
         ),
     ];
     let sections = SECTIONS
@@ -432,7 +432,11 @@ fn navigation(scope: &Scope, ctx: &Rc<Context>, route: Cage<String>) -> View {
                         .target(crate::utils::config::app_path(path))
                         .label(widgets::localized(scope, caption.into()))
                         .class(route.map(move |current| {
-                            let active = if current == path {
+                            let user_page = path == "/users"
+                                && (current.starts_with("/users/")
+                                    || current == "/pasion/accounts"
+                                    || current.starts_with("/pasion/accounts/"));
+                            let active = if current == path || user_page {
                                 " active sidebar-nav-active"
                             } else {
                                 ""
@@ -499,8 +503,7 @@ fn header(scope: &Scope, ctx: &Rc<Context>, owner: Scope, logging_out: Cage<bool
             collapsed.revise(|v| *v = !*v)
         })
         .class("desktop-toggle"),
-        sapid::native_select("header-language")
-            .unstyled()
+        crate::ui::widgets::select("header-language")
             .name("Language")
             .class("header-language")
             .value(language.map(|value| Some(value.code().to_owned())))

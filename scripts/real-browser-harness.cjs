@@ -42,7 +42,16 @@ async function createRealHarness(options={}) {
    assert.equal(exchanged,true);assert.equal(await page.evaluate(()=>localStorage.getItem('access_token')),null);
    results.push('Actual PKCE SHA256 verifier/challenge, password login, consent, token exchange, whoami and dual admin verdict');
   },
-  async navigate(p){await page.locator(`.sidebar a[href="${new URL(baseURL+p).pathname}"]`).click();await page.waitForURL(baseURL+p);},
+  async navigate(p){
+   if(await page.getByRole('dialog').filter({visible:true}).count())await page.keyboard.press('Escape');
+   if(['/users/create','/users/known','/pasion/accounts'].includes(p)){
+    await page.locator(`.sidebar a[href="${new URL(baseURL+'/users').pathname}"]`).click();
+    if(p==='/users/create')await page.getByRole('button',{name:'Create user',exact:true}).first().click();
+    else await page.locator(`.user-tabs a[href="${new URL(baseURL+p).pathname}"]`).click();
+    await page.waitForURL(baseURL+p);
+    return;
+   }
+   await page.locator(`.sidebar a[href="${new URL(baseURL+p).pathname}"]`).click();await page.waitForURL(baseURL+p);},
   async close(){await browser.close();},
   save(name){assert.deepEqual(errors,[]);fs.writeFileSync(localBuildPath('meldry-visual-20261025/padmin/'+name+'.json'),JSON.stringify({baseURL,results,responses,errors},null,2));},
  };

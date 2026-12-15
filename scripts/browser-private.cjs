@@ -100,7 +100,7 @@ async function verify() {
     await page.getByLabel('Username',{exact:true}).fill('newmember');
     await page.getByLabel('Password',{exact:true}).fill('Synthetic!Password123');
     await button('Create user').click();
-    await status('Pasion account linked');
+    await status('Sign-in account linked');
     await h.navigate('/users');
     await button('Import CSV').click();
     await page.getByLabel('CSV content: id,displayname,password,admin,deactivated',{exact:true})
@@ -110,11 +110,11 @@ async function verify() {
     await page.getByText(/1 created, 1 existing users skipped/).first().waitFor();
     await page.keyboard.press('Escape');
     await button('Find unlinked on this page').click();
-    await status('1 without Pasion accounts');
+    await status('1 without sign-in accounts');
     await button('User details').click();
-    await status('Pasion account not linked');
+    await status('Sign-in account not linked');
     page.once('dialog', dialog => dialog.accept());
-    await button('Link Pasion account').click();
+    await button('Link sign-in account').click();
     await page.waitForURL(/\/pasion\/accounts\/louise$/);
     await page.getByLabel('New password',{exact:true}).fill('Changed!Password123');
     page.once('dialog', dialog => dialog.accept());

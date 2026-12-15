@@ -224,6 +224,15 @@ pub fn field(scope: &Scope, name: &str) -> (Cage<String>, LocalInput) {
         },
     )
 }
+/// Keep Sapid's keyboard cursor highlight, with a tint that works in both themes.
+pub fn select(key: impl Into<String>) -> sapid::Select {
+    let theme = sapid::Theme {
+        accent_soft: glory::style::Color(227, 120, 117, 42),
+        ..Default::default()
+    };
+    sapid::select(key).theme(theme)
+}
+
 pub fn action(name: &str, callback: impl Fn() + 'static) -> LocalButton {
     let class = match name {
         "English" => "control-language language-en",

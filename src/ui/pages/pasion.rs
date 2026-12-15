@@ -146,10 +146,10 @@ fn invitations(scope: &Scope) -> View {
             link.revise(|v| v.clear());
             let base = crate::utils::config::get_pasion_public_url()
                 .filter(|s| s.starts_with("https://") && !s.contains(['?', '#']))
-                .ok_or_else(|| HttpError::message("Configure an HTTPS Pasion public URL first."))?;
+                .ok_or_else(|| HttpError::message("Configure an HTTPS public URL for the sign-in service first."))?;
             if !invitation_enabled(&pasion_get_site_config().await?) {
                 return Err(HttpError::message(
-                    "Enable invite_only and password registration in Pasion first.",
+                    "Enable invite-only registration and password sign-up first.",
                 ));
             }
             let expires = chrono::Utc::now() + chrono::Duration::hours(24);
@@ -176,7 +176,7 @@ fn invitations(scope: &Scope) -> View {
             message.revise(|v| *v = "Enter the invitation ID.".into());
             return;
         }
-        if confirm("Revoke this Pasion invitation?") {
+        if confirm("Revoke this invitation?") {
             load_quiet(&revoke_scope, busy, message, async move {
                 pasion_revoke_registration_token(value.trim()).await?;
                 link.revise(|v| v.clear());
@@ -189,7 +189,7 @@ fn invitations(scope: &Scope) -> View {
     view().class("panel invitations").fill((
         view().class("invitation-create").fill((
             view().class("invitation-copy").fill((
-                label("Pasion invitations").kind(glory::render::TextKind::Heading(2)),
+                label("Invitations").kind(glory::render::TextKind::Heading(2)),
                 label("Single use, valid for 24 hours. Share only the link and keep the ID for revocation."),
             )),
             create,
@@ -326,12 +326,13 @@ fn accounts(scope: &Scope) -> View {
     let link_scope = scope.clone();
     let link_message = scope.cage(String::new());
     let table_data = data.map(|rows| vec![rows.clone()]);
-    page("Local Accounts")
+    page("Users")
         .class("page list-page accounts-list")
+        .fill(super::users::user_tabs(scope, "/pasion/accounts"))
         .fill(invitations(scope))
         .fill((
             label(
-                "Accounts managed by Pasion: roles, lock and deactivation, passwords and sessions",
+                "Manage sign-in access, passwords, roles and sessions.",
             )
             .class("page-description"),
             view().class("page-actions").fill((
@@ -341,8 +342,7 @@ fn accounts(scope: &Scope) -> View {
             )),
             view().class("list-toolbar").fill((
                 search_input,
-                sapid::native_select("account-status")
-                    .unstyled()
+                crate::ui::widgets::select("account-status")
                     .name("Account status")
                     .value(state.map(|v| {
                         Some(if v.is_empty() {
@@ -360,8 +360,7 @@ fn accounts(scope: &Scope) -> View {
                     .on_value_change(move |v| {
                         state.revise(|slot| *slot = v.filter(|v| v != "all").unwrap_or_default())
                     }),
-                sapid::native_select("account-admin")
-                    .unstyled()
+                crate::ui::widgets::select("account-admin")
                     .name("Account role")
                     .value(admin.map(|v| {
                         Some(if v.is_empty() {
@@ -498,7 +497,7 @@ fn accounts(scope: &Scope) -> View {
                     action("Link account", move || {
                         let name = existing.get().trim().to_owned();
                         if !name.is_empty() && !confirm(&format!(
-                            "Grant Pasion sign-in access to this existing Matrix account? Username: {name}"
+                            "Grant sign-in access to this existing Matrix account? Username: {name}"
                         )) {
                             return;
                         }
@@ -600,7 +599,7 @@ fn audit(scope: &Scope) -> View {
         }
     });
     refresh();
-    page("Pasion audit log").class("page pasion-page").fill((
+    page("Audit Log").class("page pasion-page").fill((
         input,
         filter_input,
         action("Refresh", move || refresh()).enabled(busy.map(|b| !b)),

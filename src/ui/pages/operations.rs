@@ -359,8 +359,7 @@ fn listing(scope: &Scope, title: &str, kind: u8, refresh: Option<Cage<u64>>) -> 
             ("media_length", "Total size"),
         ],
     };
-    let sort_input = sapid::native_select(format!("operations-sort-{kind}"))
-        .unstyled()
+    let sort_input = crate::ui::widgets::select(format!("operations-sort-{kind}"))
         .name("Sort field")
         .value(sort.map(|value| Some(value.clone())))
         .options(
