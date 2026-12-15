@@ -21,6 +21,12 @@ A web-based admin dashboard for [Palpo](https://github.com/palpo-im/palpo) Matri
 - **Auth Status** - View authentication and delegated auth status
 - **Destinations** - Manage federation destinations
 
+## Browser sessions
+
+Reloading a protected page restores the current tab's OAuth session after loading runtime configuration. Padmin checks Matrix identity and both administrator endpoints before displaying protected content. An expired access token can be refreshed once. Signing out clears the tab session and signals other open tabs.
+
+Access and refresh tokens are stored together in sessionStorage, scoped by app mount and checked against the OAuth configuration. They are never written to localStorage. Scripts on the same origin can read sessionStorage, so host only trusted applications on the admin origin. Sign out explicitly on shared devices.
+
 ## Tech Stack
 
 - **Glory** - Rust UI framework targeting WebAssembly

@@ -67,6 +67,15 @@ pub fn app(scope: &Scope, initial: String) -> View {
                             storage::set_item(key, value.trim());
                         }
                     }
+                    if !matches!(
+                        crate::router::parse(&route.get(), "").path.as_str(),
+                        "/login" | "/oauth/callback"
+                    ) {
+                        let restore = Box::pin(crate::api::auth::restore_tab());
+                        let timeout = Box::pin(gloo_timers::future::TimeoutFuture::new(15000));
+                        let _ = futures::future::select(restore, timeout).await;
+                        authenticated.revise(|v| *v = crate::api::auth::is_authenticated());
+                    }
                     config_error.revise(|v| v.clear());
                     ready.revise(|v| *v = true);
                 }

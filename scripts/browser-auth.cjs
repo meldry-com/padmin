@@ -4,6 +4,45 @@ const {createHarness,CACHE}=require('./fixture-harness.cjs');
  let caseNumber=0;
  async function run(test){const id=++caseNumber;console.log('Auth case '+id+' starting');const h=await createHarness();try{await test(h);h.assertNoErrors();console.log('Auth case '+id+' assertions complete');}finally{console.log('Auth case '+id+' closing');await h.close();console.log('Auth case '+id+' closed');}}
  await run(async h=>{
+  const p=h.page;await h.login();
+  const dashboard=p.getByRole('heading',{name:'Dashboard',exact:true});
+  await p.reload();await dashboard.waitFor();
+  assert.equal(h.requests.filter(r=>r.path.endsWith('/whoami')).length,2);
+  assert.equal(h.state.exchanges,1);
+  assert.equal(await p.evaluate(()=>JSON.stringify(localStorage).includes('synthetic-fixture')),false);
+  await h.navigate('/users');
+  await p.reload();await p.getByRole('main').getByText('No users found',{exact:true}).first().waitFor();
+  assert.equal(p.url(),h.baseURL+'/users');
+  assert.equal(h.state.authorizations,1);
+  h.state.verdict=403;
+  await p.reload();await p.getByRole('heading',{name:'Not authorized',exact:true}).waitFor();
+  assert.equal(await p.locator('.sidebar').count(),0);
+  await p.getByRole('button',{name:'Sign out',exact:true}).click();
+  await p.getByRole('button',{name:'Sign in',exact:true}).waitFor();
+  await p.goto(h.baseURL+'/');await p.getByRole('button',{name:'Sign in',exact:true}).waitFor();
+  assert.equal(await p.evaluate(()=>JSON.stringify(sessionStorage).includes('synthetic-fixture')),false);
+  passed.push('Reload restores the dashboard and nested route, rechecks privileges and respects logout');
+ });
+ await run(async h=>{
+  const p=h.page;await h.login();
+  let rotations=0;
+  await p.route('**/oauth2/token',r=>{
+   const form=new URLSearchParams(r.request().postData());
+   assert.equal(form.get('refresh_token'), rotations?'rotated-refresh':'synthetic-fixture-refresh');
+   rotations++;
+   return r.fulfill(rotations===1?{json:{access_token:'rotated-access',refresh_token:'rotated-refresh'}}:{status:400,json:{error:'invalid_grant'}});
+  });
+  h.route('GET','/_matrix/client/v3/account/whoami',r=>rotations===1&&r.headers.authorization==='Bearer rotated-access'
+   ?{json:{user_id:'@fixture:example.test'}}:{status:401,json:{errcode:'M_UNKNOWN_TOKEN'}});
+  await p.reload();await p.getByRole('heading',{name:'Dashboard',exact:true}).waitFor();
+  assert.equal(rotations,1);
+  h.route('GET','/_matrix/client/v3/account/whoami',()=>({status:401,json:{}}));
+  await p.reload();await p.getByRole('button',{name:'Sign in',exact:true}).waitFor();
+  await p.reload();await p.getByRole('button',{name:'Sign in',exact:true}).waitFor();
+  assert.equal(rotations,2);
+  passed.push('Expired access refreshes once, rotates tab credentials and drops rejected sessions');
+ });
+ await run(async h=>{
   const p=h.page;
   await p.addInitScript(()=>localStorage.setItem('theme',JSON.stringify('dark')));
   await p.route('**/authorize?**',r=>r.fulfill({status:204}));
