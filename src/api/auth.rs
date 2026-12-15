@@ -421,20 +421,8 @@ pub async fn handle_oauth_callback(
     if generation != session_generation() {
         return Err(make_err("Obsolete sign-in response".into()));
     }
-    storage::set_item("access_token", &token_resp.access_token);
-    if let Some(ref rt) = token_resp.refresh_token {
-        storage::set_item("refresh_token", rt);
-    }
-
-    if let Some((_, server)) = whoami.user_id.split_once(':') {
-        storage::set_item("home_server", server);
-    }
-    storage::set_item("user_id", &whoami.user_id);
-    if let Some(device_id) = whoami.device_id.as_deref()
-        && is_valid_device_id(device_id)
-    {
-        storage::set_item(OAUTH_DEVICE_ID_STORAGE_KEY, device_id);
-    }
+    save_tab(&token_resp);
+    publish_identity(&token_resp, &whoami);
 
     let identity = get_identity().await;
     if generation != session_generation() {
@@ -452,11 +440,118 @@ pub async fn handle_oauth_callback(
     Ok(())
 }
 
-#[derive(Deserialize)]
+fn publish_identity(token_resp: &TokenResponse, whoami: &WhoamiResponse) {
+    storage::set_item("access_token", &token_resp.access_token);
+    if let Some(ref rt) = token_resp.refresh_token {
+        storage::set_item("refresh_token", rt);
+    }
+
+    if let Some((_, server)) = whoami.user_id.split_once(':') {
+        storage::set_item("home_server", server);
+    }
+    storage::set_item("user_id", &whoami.user_id);
+    if let Some(device_id) = whoami.device_id.as_deref()
+        && is_valid_device_id(device_id)
+    {
+        storage::set_item(OAUTH_DEVICE_ID_STORAGE_KEY, device_id);
+    }
+}
+
+#[derive(Deserialize, serde::Serialize)]
 struct TokenResponse {
     access_token: String,
     #[serde(default)]
     refresh_token: Option<String>,
+}
+
+// Keep a single tab-scoped record. Never restore a cached identity or admin verdict.
+fn tab_key() -> String {
+    format!("padmin.session.v1:{}", crate::utils::config::base_path())
+}
+
+#[derive(serde::Serialize, Deserialize, PartialEq)]
+struct SessionBinding {
+    client: String,
+    issuer: Option<String>,
+    proxy: String,
+    logout: Option<String>,
+}
+
+impl SessionBinding {
+    fn current() -> Self {
+        Self {
+            client: crate::utils::config::get_oauth_client_id(),
+            issuer: pasion_public_base(),
+            proxy: crate::utils::config::pasion_proxy_base(""),
+            logout: storage::get_item("padmin.logout"),
+        }
+    }
+}
+
+fn save_tab(tokens: &TokenResponse) {
+    if let Ok(tab) = session_storage() {
+        let key = tab_key();
+        let _ = tab.remove_item(&key);
+        if let Ok(value) = serde_json::to_string(&(SessionBinding::current(), tokens)) {
+            let _ = tab.set_item(&key, &value);
+        }
+    }
+}
+
+fn forget_tab() {
+    #[cfg(target_arch = "wasm32")]
+    if let Ok(tab) = session_storage() {
+        let _ = tab.remove_item(&tab_key());
+    }
+}
+
+pub(crate) async fn restore_tab() -> Option<()> {
+    let tab = session_storage().ok()?;
+    let raw = tab.get_item(&tab_key()).ok()??;
+    let Ok((binding, mut tokens)) = serde_json::from_str::<(SessionBinding, TokenResponse)>(&raw)
+    else {
+        forget_tab();
+        return None;
+    };
+    if binding != SessionBinding::current() || tokens.access_token.is_empty() {
+        forget_tab();
+        return None;
+    }
+    let generation = session_generation();
+    let whoami = "/_matrix/client/v3/account/whoami";
+    let mut response = send_bearer_get(whoami, &tokens.access_token).await.ok()?;
+    if generation != session_generation() {
+        return None;
+    }
+    if response.status == 401
+        && let Some(rt) = tokens.refresh_token.as_deref()
+    {
+        let next = exchange_refresh(rt).await;
+        if generation != session_generation() {
+            return None;
+        }
+        if let Some(next) = next {
+            tokens.access_token = next.access_token;
+            if next.refresh_token.is_some() {
+                tokens.refresh_token = next.refresh_token;
+            }
+            save_tab(&tokens);
+            response = send_bearer_get(whoami, &tokens.access_token).await.ok()?;
+        }
+    }
+    if generation != session_generation() {
+        return None;
+    }
+    if matches!(response.status, 401 | 403) {
+        forget_tab();
+        return None;
+    }
+    if response.status != 200 {
+        return None;
+    }
+    let identity = serde_json::from_str::<WhoamiResponse>(&response.text).ok()?;
+    publish_identity(&tokens, &identity);
+    Some(())
 }
 
 // ── OAuth2 token refresh ────────────────────────────────────────────────────
@@ -519,41 +614,42 @@ pub async fn refresh_oauth_token() -> bool {
     }
     result
 }
+async fn exchange_refresh(refresh_token: &str) -> Option<TokenResponse> {
+    let client_id = crate::utils::config::get_oauth_client_id();
+    let form_body = format!(
+        "grant_type=refresh_token\
+         &refresh_token={}\
+         &client_id={}",
+        urlencoding::encode(refresh_token),
+        urlencoding::encode(&client_id),
+    );
+
+    let response = send_oauth_form_request("/oauth2/token", &form_body)
+        .await
+        .ok()?;
+    if response.status != 200 {
+        return None;
+    }
+    serde_json::from_str(&response.text).ok()
+}
+
 async fn refresh_once(generation: u64) -> bool {
     let refresh_token = match storage::get_item("refresh_token") {
         Some(rt) => rt,
         None => return false,
     };
 
-    let client_id = crate::utils::config::get_oauth_client_id();
-    let form_body = format!(
-        "grant_type=refresh_token\
-         &refresh_token={}\
-         &client_id={}",
-        urlencoding::encode(&refresh_token),
-        urlencoding::encode(&client_id),
-    );
-
-    let response = match send_oauth_form_request("/oauth2/token", &form_body).await {
-        Ok(response) => response,
-        Err(_) => return false,
-    };
-
-    if response.status >= 400 {
+    let Some(mut token_resp) = exchange_refresh(&refresh_token).await else {
         return false;
-    }
-
-    let token_resp: TokenResponse = match serde_json::from_str(&response.text) {
-        Ok(t) => t,
-        Err(_) => return false,
     };
-
     if generation != session_generation()
         || storage::get_item("refresh_token").as_deref() != Some(&refresh_token)
     {
         return false;
     }
 
+    token_resp.refresh_token.get_or_insert(refresh_token);
+    save_tab(&token_resp);
     storage::set_item("access_token", &token_resp.access_token);
     if let Some(ref rt) = token_resp.refresh_token {
         storage::set_item("refresh_token", rt);
@@ -794,6 +890,7 @@ pub fn session_generation() -> u64 {
         .unwrap_or(0)
 }
 fn advance_session() -> u64 {
+    forget_tab();
     let Some(ctx) = crate::ui::context::current() else {
         return 0;
     };
