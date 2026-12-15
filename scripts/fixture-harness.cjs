@@ -53,7 +53,7 @@ async function createHarness(options={}) {
   if(url.pathname.includes('/_palpo/')||url.pathname.includes('/_matrix/')||url.pathname.includes('/api/')||url.pathname.endsWith('/oauth2/token')) requests.push(record);
   const reply=x=>r.fulfill(x&&('json'in x||'status'in x||'body'in x||'headers'in x)?x:{json:x});
   if(url.pathname.endsWith('/runtime-config.js'))return reply({contentType:'text/javascript',body:'window.PADMIN_BASE_PATH='+JSON.stringify(prefix)+';window.PADMIN_PASION_BASE_PATH="";'});
-  if(url.pathname.endsWith('/config.json'))return reply({json:{pasion_public_url:origin,oauth_client_id:'fixture-client'}});
+  if(url.pathname.endsWith('/config.json'))return reply({json:{pasion_public_url:options.pasionPublicUrl??origin,oauth_client_id:'fixture-client'}});
   if(url.pathname.endsWith('/authorize')){
    assert.equal(url.searchParams.get('code_challenge_method'),'S256');assert.equal(url.searchParams.get('client_id'),'fixture-client');
    assert.ok(url.searchParams.get('scope').includes('urn:palpo:admin:*')); assert.ok(url.searchParams.get('scope').includes('urn:pasion:admin'));

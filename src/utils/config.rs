@@ -24,9 +24,8 @@ pub struct RuntimeConfig {
     #[serde(default)]
     pub oauth_client_id: String,
     /// Base URL of the palpo_admin sidecar (e.g. http://localhost:7090 or a
-    /// same-origin proxy path like `/_palpo_admin`). When set, the Server Ops
-    /// sidebar group and instance_config fetch become reachable. Leave empty to
-    /// fall back to the same-origin default derived in `main.rs`.
+    /// same-origin proxy path like `/_palpo_admin`). Leave empty to use the
+    /// native Palpo readiness endpoint without assuming a sidecar is installed.
     #[serde(default)]
     pub palpo_admin_url: String,
 }

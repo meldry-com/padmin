@@ -1067,8 +1067,12 @@ async fn basic_server_status(reason: &str) -> Result<String, HttpError> {
             e.message = format!("{reason} Palpo version check failed: {}", e.message);
             e
         })?;
+    let summary = match api::server_info::get_admin_snapshot().await? {
+        Some(snapshot) => snapshot.summary(),
+        None => "This server does not report readiness.".to_owned(),
+    };
     Ok(format!(
-        "Palpo version: {version}. {reason} Component health and maintenance status are unavailable."
+        "Palpo version: {version}. {reason}\n{summary}\nSidecar maintenance and process details are unavailable."
     ))
 }
 
