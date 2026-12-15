@@ -34,6 +34,7 @@ async function verify() {
   h.route('POST',/\/users\/[^/]+\/set-password$/,()=>({json:{}}));
   h.route('GET',/\/api\/admin\/v1\/users\/louise$/,()=>account('louise'));
   h.route('POST',/\/users\/louise\/reset-password$/,()=>({json:{sessions_terminated:0}}));
+  h.route('GET', /\/api\/admin\/v1\/users$/,()=>({json:{data:[account('louise').json.data],meta:{count:1}}}));
   let readiness = 200;
   h.route('GET', '/_palpo/admin/v1/readiness', () => readiness === 404
     ? {status:404, json:{errcode:'M_UNRECOGNIZED'}}
@@ -70,14 +71,29 @@ async function verify() {
     await status('This server does not report readiness.');
     assert.equal(await page.getByText(/Database: timed_out/).count(), 0);
     await h.navigate('/pasion/accounts');
+    await page.locator('.list-pagination').getByText('1 result',{exact:true}).waitFor();
+    assert.equal(await page.getByText(/Total matching accounts/).count(),0);
+    const hide = button('Hide invitation link');
+    assert.equal(await hide.count(),0);
+    const revoke = button('Revoke invitation');
+    const id = page.getByRole('textbox',{name:'Invitation ID to revoke'});
+    const inputBox = await id.boundingBox();
+    const revokeBox = await revoke.boundingBox();
+    assert.ok(Math.abs(inputBox.y-revokeBox.y)<2);
     await button('Create invitation').click();
     await status('Invitation created');
     assert.equal(issued.usage_limit, 1);
     assert.ok(Math.abs(Date.parse(issued.expires_at) - Date.now() - 86400000) < 60000);
     const link = page.getByText('https://id.example.test/auth/register#invite=synthetic%2Bcode', {exact:true});
     await link.waitFor();
+    await page.setViewportSize({width:320,height:700});
+    assert.ok(await page.locator('.invitations').evaluate(el=>el.scrollWidth<=el.clientWidth));
+    await hide.click();
+    await link.waitFor({state:'hidden'});
+    assert.equal(await id.inputValue(),'sample');
+    await page.setViewportSize({width:1440,height:1000});
     page.once('dialog', dialog => dialog.accept());
-    await button('Revoke invitation').click();
+    await revoke.click();
     await status('Invitation revoked');
     await link.waitFor({state:'hidden'});
     await h.navigate('/users/create');

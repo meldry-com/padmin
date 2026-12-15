@@ -67,3 +67,48 @@
 .padmin .page.form-page>.field:has(.username-input){grid-column:1 / -1}.template-icon-hash::before{mask-image:var(--icon-hash)}.template-icon-send::before{mask-image:var(--icon-send)}.template-icon-gamepad-2::before{mask-image:var(--icon-gamepad-2)}.template-icon-message-circle::before{mask-image:var(--icon-message-circle)}.template-icon-briefcase::before{mask-image:var(--icon-briefcase)}.template-icon-terminal::before{mask-image:var(--icon-terminal)}.template-icon-wrench::before{mask-image:var(--icon-wrench)}.template-icon-code::before{mask-image:var(--icon-code)}.template-icon-globe::before{mask-image:var(--icon-globe)}
 .padmin .application-table.columns-hide-profile tr>:nth-child(3),.padmin .application-table.columns-hide-admin tr>:nth-child(4),.padmin .application-table.columns-hide-access tr>:nth-child(5),.padmin .application-table.columns-hide-created tr>:nth-child(6){display:none}
 @media(max-width:767px){.padmin .page.list-page{grid-template-columns:minmax(0,1fr);gap:20px}.padmin .page.list-page>.page-actions{grid-column:1;grid-row:3;flex-wrap:wrap}.padmin .list-toolbar{flex-wrap:wrap}.padmin .list-toolbar>.field{flex:1 1 100%;width:100%}.padmin .page.form-page{margin-top:12px;grid-template-columns:minmax(0,1fr);padding:20px;max-width:none}.padmin .page.form-page>*{grid-column:1!important}.padmin .page.list-page .application-table{min-width:680px}.padmin .list-pagination{flex-wrap:wrap}.padmin .list-pagination>:first-child{flex:1 0 100%}.padmin .page-actions button{flex:1}}
+
+/* Keep the controls with their respective invitation tasks. */
+.padmin .accounts-list { container-type: inline-size; }
+.padmin .invitations {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+  gap: 16px 24px;
+}
+.padmin .invitation-create, .padmin .invitation-revoke, .padmin .invitation-link {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-width: 0;
+}
+.padmin .invitation-create { align-items: flex-end; }
+.padmin .invitation-copy { flex: 1; display: grid; gap: 6px; align-items: center; grid-template-rows: auto minmax(38px, auto); color: hsl(var(--muted-foreground)); font-size: 13px; }
+.padmin .invitation-copy h2 { margin: 0; font-size: 16px; line-height: 22px; color: hsl(var(--foreground)); }
+.padmin .invitation-revoke {
+  align-items: flex-end;
+  border-left: 1px solid hsl(var(--border));
+  padding-left: 24px;
+}
+.padmin .invitation-revoke .field { min-width: 0; flex: 1; }
+.padmin .invitations button { flex: none; }
+.padmin .invitation-link, .padmin .invitations > .status { grid-column: 1 / -1; }
+.padmin .invitation-link { padding-top: 16px; border-top: 1px solid hsl(var(--border)); }
+.padmin .invitation-link > span { flex: 1; overflow-wrap: anywhere; user-select: all; }
+.padmin .accounts-list .list-pagination { margin-top: 0; }
+.padmin .accounts-list .list-pagination > .status { flex: 1; min-width: 0; }
+@container (max-width: 960px) {
+  .padmin .invitations { grid-template-columns: minmax(0, 1fr); }
+  .padmin .invitation-create { align-items: center; }
+  .padmin .invitation-copy { grid-template-rows: auto auto; }
+  .padmin .invitation-revoke { padding: 16px 0 0; border-left: 0; border-top: 1px solid hsl(var(--border)); }
+}
+@container (max-width: 520px) {
+  .padmin .invitations { padding: 16px; }
+  .padmin .invitation-create, .padmin .invitation-revoke, .padmin .invitation-link {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+  .padmin .invitation-revoke .field { flex: none; }
+  .padmin .accounts-list .list-pagination > .status { flex-basis: 100%; }
+}

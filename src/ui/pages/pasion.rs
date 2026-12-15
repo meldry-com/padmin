@@ -63,6 +63,8 @@ fn load<T: Clone + 'static>(
                 let _ = message.try_revise(|slot| {
                     *slot = if n == 0 {
                         "No results".into()
+                    } else if n == 1 {
+                        "1 result".into()
                     } else {
                         format!("{n} results")
                     }
@@ -139,47 +141,68 @@ fn invitations(scope: &Scope) -> View {
     let (id, id_input) = field(scope, "Invitation ID to revoke");
     let create_scope = scope.clone();
     let revoke_scope = scope.clone();
-    view().class("panel").fill((
-        label("Pasion invitations"),
-        label("Single use, valid for 24 hours. Share only the link and keep the ID for revocation."),
-        action("Create invitation", move || {
-            load_quiet(&create_scope, busy, message, async move {
+    let create = action("Create invitation", move || {
+        load_quiet(&create_scope, busy, message, async move {
+            link.revise(|v| v.clear());
+            let base = crate::utils::config::get_pasion_public_url()
+                .filter(|s| s.starts_with("https://") && !s.contains(['?', '#']))
+                .ok_or_else(|| HttpError::message("Configure an HTTPS Pasion public URL first."))?;
+            if !invitation_enabled(&pasion_get_site_config().await?) {
+                return Err(HttpError::message(
+                    "Enable invite_only and password registration in Pasion first.",
+                ));
+            }
+            let expires = chrono::Utc::now() + chrono::Duration::hours(24);
+            let token = pasion_create_registration_token(serde_json::json!({
+                "usage_limit": 1, "expires_at": expires.to_rfc3339(),
+            })).await?;
+            if token.id.is_empty()
+                || token.token.is_empty()
+                || token.uses_allowed != Some(1)
+                || token.expires_at.is_none()
+            {
+                return Err(HttpError::message(
+                    "Could not verify invitation limits. Review registration tokens before retrying.",
+                ));
+            }
+            id.revise(|v| *v = token.id);
+            link.revise(|v| *v = invitation_url(&base, &token.token));
+            Ok("Invitation created. Save the link before leaving this page.".into())
+        });
+    }).enabled(busy.map(|v| !*v));
+    let revoke = action("Revoke invitation", move || {
+        let value = id.get();
+        if value.trim().is_empty() {
+            message.revise(|v| *v = "Enter the invitation ID.".into());
+            return;
+        }
+        if confirm("Revoke this Pasion invitation?") {
+            load_quiet(&revoke_scope, busy, message, async move {
+                pasion_revoke_registration_token(value.trim()).await?;
                 link.revise(|v| v.clear());
-                let base = crate::utils::config::get_pasion_public_url()
-                    .filter(|s| s.starts_with("https://") && !s.contains(['?', '#']))
-                    .ok_or_else(|| HttpError::message("Configure an HTTPS Pasion public URL first."))?;
-                if !invitation_enabled(&pasion_get_site_config().await?) {
-                    return Err(HttpError::message("Enable invite_only and password registration in Pasion first."));
-                }
-                let expires = chrono::Utc::now() + chrono::Duration::hours(24);
-                let token = pasion_create_registration_token(serde_json::json!({
-                    "usage_limit": 1, "expires_at": expires.to_rfc3339(),
-                })).await?;
-                if token.id.is_empty() || token.token.is_empty() || token.uses_allowed != Some(1) || token.expires_at.is_none() {
-                    return Err(HttpError::message("Could not verify invitation limits. Review registration tokens before retrying."));
-                }
-                id.revise(|v| *v = token.id);
-                link.revise(|v| *v = invitation_url(&base, &token.token));
-                Ok("Invitation created. Save the link before leaving this page.".into())
+                id.revise(|v| v.clear());
+                Ok("Invitation revoked".into())
             });
-        }),
-        text().content(link),
-        action("Hide invitation link", move || link.revise(|v| v.clear())),
-        id_input,
-        action("Revoke invitation", move || {
-            let value = id.get();
-            if value.trim().is_empty() {
-                message.revise(|v| *v = "Enter the invitation ID.".into());
-                return;
-            }
-            if confirm("Revoke this Pasion invitation?") {
-                load_quiet(&revoke_scope, busy, message, async move {
-                    pasion_revoke_registration_token(value.trim()).await?;
-                    link.revise(|v| v.clear());
-                    id.revise(|v| v.clear());
-                    Ok("Invitation revoked".into())
-                });
-            }
+        }
+    })
+    .enabled(busy.map(|v| !*v));
+    view().class("panel invitations").fill((
+        view().class("invitation-create").fill((
+            view().class("invitation-copy").fill((
+                label("Pasion invitations").kind(glory::render::TextKind::Heading(2)),
+                label("Single use, valid for 24 hours. Share only the link and keep the ID for revocation."),
+            )),
+            create,
+        )),
+        view().class("invitation-revoke").fill((id_input, revoke)),
+        when(link.map(|url| !url.is_empty()), move || {
+            view().class("invitation-link").fill((
+                text().content(link),
+                action("Hide invitation link", move || {
+                    link.revise(String::clear);
+                    message.revise(String::clear);
+                }),
+            ))
         }),
         status(message),
     ))
@@ -211,7 +234,6 @@ fn accounts(scope: &Scope) -> View {
         Vec::<Option<String>>::new(),
         PasionUserFilter::default(),
     ));
-    let total = scope.cage(String::new());
     let s = scope.clone();
     let refresh: Rc<dyn Fn()> = Rc::new(move || {
         let rollback = || {
@@ -283,12 +305,6 @@ fn accounts(scope: &Scope) -> View {
                 &serde_json::to_string(&proposed_page.1).unwrap_or_default(),
             );
             let _ = accepted_page.try_revise(|slot| *slot = proposed_page);
-            let _ = total.try_revise(|slot| {
-                *slot = response
-                    .count
-                    .map(|n| format!("Total matching accounts: {n}"))
-                    .unwrap_or_default()
-            });
             let _ = next.try_revise(|slot| *slot = response.next_cursor);
             Ok(response.data)
         });
@@ -438,14 +454,13 @@ fn accounts(scope: &Scope) -> View {
                         .fill(label("No accounts found"))
                 }),
             )),
-            status(message),
             when(incomplete_account.map(|id| !id.is_empty()), move || {
                 action("Open created account to finish setup", move || {
                     crate::ui::navigate(&account_path(&incomplete_account.get()));
                 })
             }),
-            text().content(total),
             view().class("list-pagination").fill((
+                status(message),
                 action("Previous", move || {
                     if busy.get() {
                         return;
