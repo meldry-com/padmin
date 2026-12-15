@@ -255,7 +255,8 @@ dependencies = [
 [[package]]
 name = "glory"
 version = "0.13.0"
-source = "git+https://github.com/glory-rs/glory.git?branch=main#9a4c86510224d02964df449e7e976de6f3c70ff9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ccb8a1b59261fc4b5864f9b023c6dadec843167620aa9f6ad8d869e55a234cf5"
 dependencies = [
  "glory-core",
  "glory-html",
@@ -269,7 +270,8 @@ dependencies = [
 [[package]]
 name = "glory-core"
 version = "0.13.0"
-source = "git+https://github.com/glory-rs/glory.git?branch=main#9a4c86510224d02964df449e7e976de6f3c70ff9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c4813b4d3599090fee1daeddfb391a1a3c740fa0b654afc4af936c4c835b96d6"
 dependencies = [
  "glory-runtime-types",
 ]
@@ -277,12 +279,14 @@ dependencies = [
 [[package]]
 name = "glory-href"
 version = "0.13.0"
-source = "git+https://github.com/glory-rs/glory.git?branch=main#9a4c86510224d02964df449e7e976de6f3c70ff9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cfc36983d6572efaf1b5200c04142cf3f2cb5bb0221be5696141ab7bc1309d1d"
 
 [[package]]
 name = "glory-html"
 version = "0.13.0"
-source = "git+https://github.com/glory-rs/glory.git?branch=main#9a4c86510224d02964df449e7e976de6f3c70ff9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "525fccd6f0d0fa944f036b20205b87d7ac60a5064f2cf67013cd340ff8550470"
 dependencies = [
  "glory-href",
  "glory-render",
@@ -292,7 +296,8 @@ dependencies = [
 [[package]]
 name = "glory-render"
 version = "0.13.0"
-source = "git+https://github.com/glory-rs/glory.git?branch=main#9a4c86510224d02964df449e7e976de6f3c70ff9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "926a1227e2d00286af7a384cb548143eefb854788e9ec2288cba6934de6ff08b"
 dependencies = [
  "glory-href",
  "glory-runtime-types",
@@ -302,12 +307,14 @@ dependencies = [
 [[package]]
 name = "glory-runtime-types"
 version = "0.13.0"
-source = "git+https://github.com/glory-rs/glory.git?branch=main#9a4c86510224d02964df449e7e976de6f3c70ff9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8e03575354dd703b9fca86996fa043932c49c301cc2aad70c16a05dcfe11657c"
 
 [[package]]
 name = "glory-ssr"
 version = "0.13.0"
-source = "git+https://github.com/glory-rs/glory.git?branch=main#9a4c86510224d02964df449e7e976de6f3c70ff9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2f622e1dfca7ae5f9828dc09a4cd31a23202f11ab5f7601f868eca125a1d094c"
 dependencies = [
  "glory-core",
  "glory-html",
@@ -318,12 +325,14 @@ dependencies = [
 [[package]]
 name = "glory-style"
 version = "0.13.0"
-source = "git+https://github.com/glory-rs/glory.git?branch=main#9a4c86510224d02964df449e7e976de6f3c70ff9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9106e06b7cac01e38ce89e07e8331249fed06df8b4b815f5e6e9c6d33291d0d9"
 
 [[package]]
 name = "glory-ui"
 version = "0.13.0"
-source = "git+https://github.com/glory-rs/glory.git?branch=main#9a4c86510224d02964df449e7e976de6f3c70ff9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "75320c06c80957e45f32561dd0f7bf3d6912d8bd9aa9c856331b7071f134ea29"
 dependencies = [
  "glory-core",
  "glory-render",
@@ -333,7 +342,8 @@ dependencies = [
 [[package]]
 name = "glory-web"
 version = "0.13.0"
-source = "git+https://github.com/glory-rs/glory.git?branch=main#9a4c86510224d02964df449e7e976de6f3c70ff9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ccde84e1748f3542e95f817db42cafc9878fc82e1b5b60b5d8d3f12570906f11"
 dependencies = [
  "futures-util",
  "glory-core",
@@ -521,7 +531,8 @@ checksum = "b39cdef0fa800fc44525c84ccb54a029961a8215f9619753635a9c0d2538d46d"
 [[package]]
 name = "sapid"
 version = "0.13.0"
-source = "git+https://github.com/sapid-ui/sapid.git?branch=main#c8abac241f7a3be94877d75f0b82b977c418e9e6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3015435087a98e66e458089e2a91636dadfdc91c6cb3fadac6167c11ffea57fc"
 dependencies = [
  "glory",
 ]

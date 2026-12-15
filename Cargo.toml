@@ -9,8 +9,8 @@ edition = "2024"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-glory = { git = "https://github.com/glory-rs/glory.git", branch = "main", features = ["web", "ssr"] }
-sapid = { git = "https://github.com/sapid-ui/sapid.git", branch = "main" }
+glory = { version = "0.13.0", features = ["web", "ssr"] }
+sapid = "0.13.0"
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.149"
 serde-saphyr = "2.2.0"
@@ -67,7 +67,3 @@ debug = 0
 [profile.release]
 opt-level = "s"
 lto = true
-
-# Use the same Glory revision for Sapid and the application.
-[patch.crates-io]
-glory = { git = "https://github.com/glory-rs/glory.git", branch = "main" }
