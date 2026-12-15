@@ -305,6 +305,10 @@ fn accounts(scope: &Scope) -> View {
     let s = scope.clone();
     let create_open = scope.cage(false);
     let incomplete_account = scope.cage(String::new());
+    let link_open = scope.cage(false);
+    let (existing, existing_input) = field(scope, "Existing Matrix username");
+    let link_scope = scope.clone();
+    let link_message = scope.cage(String::new());
     let table_data = data.map(|rows| vec![rows.clone()]);
     page("Local Accounts")
         .class("page list-page accounts-list")
@@ -314,10 +318,11 @@ fn accounts(scope: &Scope) -> View {
                 "Accounts managed by Pasion: roles, lock and deactivation, passwords and sessions",
             )
             .class("page-description"),
-            view().class("page-actions").fill(
+            view().class("page-actions").fill((
+                action("Link existing Matrix user", move || link_open.revise(|v| *v = true)),
                 action("Create account", move || create_open.revise(|v| *v = !*v))
                     .class("btn-primary"),
-            ),
+            )),
             view().class("list-toolbar").fill((
                 search_input,
                 sapid::native_select("account-status")
@@ -467,6 +472,30 @@ fn accounts(scope: &Scope) -> View {
                 })
                 .enabled(next.map(|n| n.is_some())),
             )),
+            crate::ui::widgets::modal(
+                "link-existing",
+                "Link existing Matrix user",
+                link_open,
+                view().class("operation-form").fill((
+                    label("Verify the member’s identity first. Enter the local username only, e.g. louise. Set a password on the account page after linking."),
+                    existing_input,
+                    status(link_message),
+                    action("Link account", move || {
+                        let name = existing.get().trim().to_owned();
+                        if !name.is_empty() && !confirm(&format!(
+                            "Grant Pasion sign-in access to this existing Matrix account? Username: {name}"
+                        )) {
+                            return;
+                        }
+                        submit(&link_scope, writing, link_message, async move {
+                            let user = pasion_link_existing(&name).await?;
+                            crate::ui::navigate(&account_path(&user.id));
+                            Ok("Account linked. Set a password to enable password sign-in.".into())
+                        });
+                    })
+                    .enabled(writing.map(|b| !b)),
+                )),
+            ),
             crate::ui::widgets::modal(
                 "create-account",
                 "Create account",

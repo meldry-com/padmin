@@ -193,6 +193,24 @@ pub async fn pasion_create_user(username: &str) -> Result<PasionUser, HttpError>
     pasion_fetch_one("/users", "POST", Some(body.to_string())).await
 }
 
+fn link_request(username: &str) -> Result<(&'static str, String), HttpError> {
+    let name = username.trim();
+    if name.is_empty() || name.contains(['@', ':']) || name.chars().any(char::is_whitespace) {
+        return Err(HttpError::message(
+            "Enter only the local username, e.g. louise",
+        ));
+    }
+    Ok((
+        "/users/link-existing",
+        serde_json::json!({"username": name}).to_string(),
+    ))
+}
+
+pub async fn pasion_link_existing(username: &str) -> Result<PasionUser, HttpError> {
+    let (path, body) = link_request(username)?;
+    pasion_fetch_one(path, "POST", Some(body)).await
+}
+
 /// `PATCH /users/{id}`. Accepted keys: `display_name`, `avatar_url`,
 /// `preferred_locale` (null clears), `admin`, `locked`, `deactivated`,
 /// `hs_erase`.
@@ -688,6 +706,16 @@ pub async fn pasion_get_version() -> Result<PasionVersion, HttpError> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn linking_uses_a_dedicated_endpoint_and_only_a_localpart() {
+        let (path, body) = super::link_request(" louise ").unwrap();
+        assert_eq!(path, "/users/link-existing");
+        assert_eq!(body, r#"{"username":"louise"}"#);
+        for invalid in ["", " ", "@louise:example.org", "a b", "louise:remote"] {
+            assert!(super::link_request(invalid).is_err());
+        }
+    }
+
     use super::*;
 
     #[test]

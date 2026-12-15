@@ -188,6 +188,121 @@ pub async fn get_user(id: &str) -> Result<UserRecord, HttpError> {
     Ok(map_user(user))
 }
 
+// A same-origin Pasion proxy is always configured in the browser. Its URL
+// says nothing about who owns credentials for this homeserver.
+pub async fn delegated_accounts() -> Result<bool, HttpError> {
+    let url = build_url("/_palpo/admin/v1/registration-policy", &[])?;
+    match api_client::<serde_json::Value>(&url, "GET", None).await {
+        Ok(policy) => match policy["authority"].as_str() {
+            Some("delegated") => Ok(true),
+            Some("palpo") => Ok(false),
+            _ => Err(HttpError::message("Unknown account authority")),
+        },
+        Err(e) if e.status == 404 => Ok(crate::utils::config::get_pasion_public_url()
+            .is_some_and(|url| !url.trim().is_empty())
+            || crate::utils::storage::get_item("oauth_device_id").is_some()),
+        Err(e) => Err(e),
+    }
+}
+
+fn member_name<'a>(id: &'a str, server: &str) -> Result<&'a str, HttpError> {
+    let name = match id.strip_prefix('@') {
+        Some(mxid) => match mxid.split_once(':') {
+            Some((name, domain)) if !server.is_empty() && domain == server => name,
+            None => mxid,
+            _ => {
+                return Err(HttpError::message(
+                    "Only local Matrix accounts can be managed",
+                ));
+            }
+        },
+        None => id,
+    };
+    if name.is_empty() || name.contains(['@', ':']) || name.chars().any(char::is_whitespace) {
+        return Err(HttpError::message("Invalid local username"));
+    }
+    Ok(name)
+}
+
+pub fn local_member(id: &str) -> Result<&str, HttpError> {
+    member_name(
+        id,
+        &crate::utils::config::get_home_server().unwrap_or_default(),
+    )
+}
+
+#[test]
+fn account_operations_never_strip_a_foreign_domain() {
+    for id in ["louise", "@louise", "@louise:example.org:443"] {
+        assert_eq!(member_name(id, "example.org:443").unwrap(), "louise");
+    }
+    for id in [
+        "",
+        "@",
+        "a b",
+        "louise:remote",
+        "@louise:remote",
+        "@louise:example.org",
+    ] {
+        assert!(member_name(id, "example.org:443").is_err());
+    }
+}
+
+/// Never retry a delegated write against Matrix. A failed second step leaves
+/// an identifiable Pasion account whose setup can be resumed by an admin.
+pub async fn create_member(
+    id: &str,
+    data: CreateUserRequest,
+    delegated: bool,
+) -> Result<String, HttpError> {
+    use crate::api::pasion::*;
+    if !delegated || data.user_type.is_some() {
+        return Ok(create_user(id, data).await?.id);
+    }
+    let name = local_member(id)?;
+    if data.threepids.iter().any(|entry| entry.medium != "email") {
+        return Err(HttpError::message(
+            "Create the Pasion account without a phone number",
+        ));
+    }
+    let home = crate::utils::config::get_home_server()
+        .filter(|v| !v.is_empty())
+        .ok_or_else(|| HttpError::message("Missing homeserver name"))?;
+    let account = pasion_create_user(name).await?;
+    invalidate_user_related_caches();
+    let incomplete = |e: HttpError| {
+        HttpError::message(format!(
+            "Account {name} created. Finish setup in Pasion Local Accounts. {e}"
+        ))
+    };
+    let mut patch = serde_json::json!({});
+    if let Some(display) = data.displayname.filter(|v| !v.is_empty()) {
+        patch["display_name"] = display.into();
+    }
+    if data.locked == Some(true) {
+        patch["locked"] = true.into();
+    }
+    if data.deactivated == Some(true) {
+        patch["deactivated"] = true.into();
+    }
+    if patch != serde_json::json!({}) {
+        pasion_update_user(&account.id, patch)
+            .await
+            .map_err(incomplete)?;
+    }
+    for entry in data.threepids {
+        pasion_add_user_email(&account.id, &entry.address)
+            .await
+            .map_err(incomplete)?;
+    }
+    if let Some(password) = data.password {
+        pasion_set_password(&account.id, &password, false)
+            .await
+            .map_err(incomplete)?;
+    }
+    Ok(format!("@{name}:{home}"))
+}
+
 pub async fn create_user(id: &str, data: CreateUserRequest) -> Result<UserRecord, HttpError> {
     let user_id = return_mxid(id);
     let encoded = urlencoding::encode(&user_id);
@@ -241,16 +356,11 @@ pub enum AccountOwner {
 /// The Pasion account behind a Matrix user, if Pasion is configured and has
 /// one with the same username. Only a 404 means "no account"; any other error
 /// is returned so a failed lookup never silently bypasses Pasion.
-async fn pasion_account_for(user_id: &str) -> Result<Option<PasionUser>, HttpError> {
+pub async fn pasion_account_for(user_id: &str) -> Result<Option<PasionUser>, HttpError> {
     if crate::utils::storage::get_item("pasion_url").is_none() {
         return Ok(None);
     }
-    let mxid = return_mxid(user_id);
-    let localpart = mxid
-        .trim_start_matches('@')
-        .split(':')
-        .next()
-        .unwrap_or_default();
+    let localpart = local_member(user_id)?;
     match crate::api::pasion::pasion_get_user_by_username(localpart).await {
         Ok(account) => Ok(Some(account)),
         Err(e) if e.status == 404 => Ok(None),
@@ -445,6 +555,13 @@ pub async fn check_username_available(username: &str) -> Result<bool, HttpError>
 }
 
 pub async fn reset_password(id: &str, new_password: &str) -> Result<(), HttpError> {
+    if delegated_accounts().await? {
+        let account = pasion_account_for(id).await?.ok_or_else(|| {
+            HttpError::message("Link the Matrix user to Pasion before resetting the password")
+        })?;
+        crate::api::pasion::pasion_reset_password(&account.id, new_password, false, true).await?;
+        return Ok(());
+    }
     let encoded = urlencoding::encode(id);
     let url = build_url(&format!("/_palpo/admin/v1/reset_password/{encoded}"), &[])?;
     let body = serde_json::json!({
