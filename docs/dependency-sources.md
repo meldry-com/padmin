@@ -1,20 +1,16 @@
 # Cargo 依赖来源与更新
 
-2026-10-26：Glory 与 Sapid 统一使用 GitHub 的 .git URL 和 main 分支。默认构建、直接 Cargo 命令、CI 和 Dependabot 使用同一份提交到仓库的清单与锁；没有本地 path 覆盖、镜像清单或镜像锁。
+Padmin 从 crates.io 获取 Glory 和 Sapid。两个依赖当前均为 0.13.0，需要 Rust 1.99 或更高版本。应用保留 Glory 的 `web` 和 `ssr` 功能，Sapid 与应用共用同一份 Glory。
 
 ## 清单与锁
 
-Cargo.toml 中的地址为 https://github.com/glory-rs/glory.git 与 https://github.com/sapid-ui/sapid.git，两项均指定 branch = "main"。Sapid 当前清单引用相邻 Glory，因此 patch 表将该依赖指向完全相同的 Glory Git URL/main 分支，避免两份框架类型。
+`Cargo.toml` 声明版本范围，`Cargo.lock` 记录具体版本、来源和校验和。默认构建和 CI 使用同一份锁文件，无需 Git 或本地路径覆盖。
 
-Cargo.lock 记录实际 Git 提交：本轮 Glory 为 b9d06545c701510ba18d5cdb7cd363c102cad906，Sapid 为 c5c4e23aeb6d37b3f2537545116bac43dbb40a64。main 表示更新目标；日常 locked 构建仍使用锁定提交，不会每次构建自动漂移。
-
-Dependabot 的 Cargo、npm、GitHub Actions 更新仍启用，Glory/Sapid 也可通过正常依赖 PR 提议更新。人工更新可在已设置 D 盘缓存的环境执行 cargo update，检查新的 Cargo.lock，再运行下述构建/测试和相应 UI 验收。不要通过本机路径或额外 Cargo patch 覆盖这些 Git 源。
+更新时运行 `cargo update -p glory -p sapid`，检查锁文件，再运行 `cargo check --locked --target wasm32-unknown-unknown` 和 `cargo test --locked`。
 
 ## 构建入口
 
-脚本需要 Python 3.11+。python scripts/glory.py 的 check、test、build 均执行仓库 Cargo 清单并使用 --locked。本机 CARGO_HOME、CARGO_TARGET_DIR 及临时输出固定在 D 盘；WSL 需要核验 D 挂载；远端 CI 使用显式 remote build root。执行前通过 cargo metadata --locked --no-deps --format-version 1 核验实际 target 目录。
-
-源码摘要覆盖应用、构建脚本、Cargo.toml 与 Cargo.lock；锁中的 Git commit 身份是外部依赖构建输入，不再读取 D:/Works/glory-rs 的任何共享工作树。build-info.json 另记录 git_sources。构建前后摘要必须一致。Rust 源码仍直接位于仓库 src/，CARGO_MANIFEST_DIR 仍是原仓库目录。
+`python scripts/glory.py` 的 check、test、build 命令均使用仓库的 Cargo 清单和 `--locked`。源码摘要覆盖应用、构建脚本、清单和锁文件。构建前后的摘要必须一致。
 
 CI 先运行完整 cargo metadata --locked，随后执行同一构建入口。依赖由 Cargo 获取至配置好的缓存，不再额外 checkout Glory/Sapid。Docker 只打包已生成的 dist 静态产物，保留运行配置冒烟、双架构、GHCR 和可选 Docker Hub 发布。
 
