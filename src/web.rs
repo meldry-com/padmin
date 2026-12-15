@@ -87,14 +87,6 @@ pub fn mount() -> Result<(), JsValue> {
         if event.ctrl_key() || event.alt_key() || event.meta_key() || event.is_composing() {
             return;
         }
-        if event.key() == "Tab"
-            && web_sys::window()
-                .and_then(|w| w.document())
-                .and_then(|doc| doc.query_selector(".shortcut-help").ok().flatten())
-                .is_some()
-        {
-            event.prevent_default();
-        }
         if let Some(active) = web_sys::window()
             .and_then(|w| w.document())
             .and_then(|d| d.active_element())
@@ -107,11 +99,7 @@ pub fn mount() -> Result<(), JsValue> {
         }
         if let Some(ctx) = weak.upgrade() {
             ctx.queue(crate::ui::context::Command::Key(
-                if event.key() == "Tab" && event.shift_key() {
-                    "Shift+Tab".into()
-                } else {
-                    event.key()
-                },
+                event.key(),
                 js_sys::Date::now(),
             ));
         }
@@ -139,6 +127,14 @@ pub fn mount() -> Result<(), JsValue> {
             || event.alt_key()
         {
             return;
+        }
+        if let Some(target) = event
+            .target()
+            .and_then(|target| target.dyn_into::<web_sys::Element>().ok())
+            && target.closest(".notifications").ok().flatten().is_none()
+            && let Some(ctx) = weak.upgrade()
+        {
+            ctx.queue(crate::ui::context::Command::CloseNotifications);
         }
         let Some(anchor) = event
             .target()

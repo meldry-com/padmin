@@ -240,8 +240,6 @@ pub fn action(name: &str, callback: impl Fn() + 'static) -> LocalButton {
         "Light" => "control-theme theme-light",
         "Dark" => "control-theme theme-dark",
         "System" => "control-theme theme-system",
-        "High contrast" => "control-contrast",
-        "Keyboard shortcuts" => "control-shortcuts",
         "Sign out" => "control-logout",
         "Create user" | "Create room" => "btn-primary",
         _ => "",
