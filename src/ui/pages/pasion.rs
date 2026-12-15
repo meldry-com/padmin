@@ -94,6 +94,97 @@ fn required(value: String, name: &str) -> Result<String, HttpError> {
     optional(value).ok_or_else(|| HttpError::message(format!("{name} is required")))
 }
 
+fn invitation_enabled(response: &serde_json::Value) -> bool {
+    let config = response.pointer("/data/attributes").unwrap_or(response);
+    config["registration_mode"] == "invite_only"
+        && config["password_registration_enabled"] == true
+        && config["registration_token_required"] == true
+}
+
+fn invitation_url(base: &str, token: &str) -> String {
+    format!(
+        "{}/register#invite={}",
+        base.trim_end_matches('/'),
+        urlencoding::encode(token)
+    )
+}
+
+#[test]
+fn invitation_policy_and_link() {
+    use serde_json::json;
+    let mut config =
+        json!({"registration_token_required":true,"password_registration_enabled":true});
+    assert!(!invitation_enabled(&config));
+    config["registration_mode"] = json!("closed");
+    assert!(!invitation_enabled(&config));
+    config["registration_mode"] = json!("invite_only");
+    assert!(invitation_enabled(&json!({"data":{"attributes":config}})));
+    config["password_registration_enabled"] = json!(false);
+    assert!(!invitation_enabled(&config));
+    let issued: PasionRegistrationToken = serde_json::from_value(json!({
+        "id":"test", "token":"abc", "usage_limit":1, "expires_at":"2026-12-16T12:00:00Z"
+    }))
+    .unwrap();
+    assert_eq!(issued.uses_allowed, Some(1));
+    assert_eq!(
+        invitation_url("https://id.example.org/auth/", "a+b&c"),
+        "https://id.example.org/auth/register#invite=a%2Bb%26c"
+    );
+}
+
+fn invitations(scope: &Scope) -> View {
+    let busy = scope.cage(false);
+    let message = scope.cage(String::new());
+    let link = scope.cage(String::new());
+    let (id, id_input) = field(scope, "Invitation ID to revoke");
+    let create_scope = scope.clone();
+    let revoke_scope = scope.clone();
+    view().class("panel").fill((
+        label("Pasion invitations"),
+        label("Single use, valid for 24 hours. Share only the link and keep the ID for revocation."),
+        action("Create invitation", move || {
+            load_quiet(&create_scope, busy, message, async move {
+                link.revise(|v| v.clear());
+                let base = crate::utils::config::get_pasion_public_url()
+                    .filter(|s| s.starts_with("https://") && !s.contains(['?', '#']))
+                    .ok_or_else(|| HttpError::message("Configure an HTTPS Pasion public URL first."))?;
+                if !invitation_enabled(&pasion_get_site_config().await?) {
+                    return Err(HttpError::message("Enable invite_only and password registration in Pasion first."));
+                }
+                let expires = chrono::Utc::now() + chrono::Duration::hours(24);
+                let token = pasion_create_registration_token(serde_json::json!({
+                    "usage_limit": 1, "expires_at": expires.to_rfc3339(),
+                })).await?;
+                if token.id.is_empty() || token.token.is_empty() || token.uses_allowed != Some(1) || token.expires_at.is_none() {
+                    return Err(HttpError::message("Could not verify invitation limits. Review registration tokens before retrying."));
+                }
+                id.revise(|v| *v = token.id);
+                link.revise(|v| *v = invitation_url(&base, &token.token));
+                Ok("Invitation created. Save the link before leaving this page.".into())
+            });
+        }),
+        text().content(link),
+        action("Hide invitation link", move || link.revise(|v| v.clear())),
+        id_input,
+        action("Revoke invitation", move || {
+            let value = id.get();
+            if value.trim().is_empty() {
+                message.revise(|v| *v = "Enter the invitation ID.".into());
+                return;
+            }
+            if confirm("Revoke this Pasion invitation?") {
+                load_quiet(&revoke_scope, busy, message, async move {
+                    pasion_revoke_registration_token(value.trim()).await?;
+                    link.revise(|v| v.clear());
+                    id.revise(|v| v.clear());
+                    Ok("Invitation revoked".into())
+                });
+            }
+        }),
+        status(message),
+    ))
+}
+
 fn accounts(scope: &Scope) -> View {
     let data = scope.cage(Vec::<PasionUser>::new());
     let busy = scope.cage(false);
@@ -217,6 +308,7 @@ fn accounts(scope: &Scope) -> View {
     let table_data = data.map(|rows| vec![rows.clone()]);
     page("Local Accounts")
         .class("page list-page accounts-list")
+        .fill(invitations(scope))
         .fill((
             label(
                 "Accounts managed by Pasion: roles, lock and deactivation, passwords and sessions",

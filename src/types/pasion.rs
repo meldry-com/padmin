@@ -144,7 +144,7 @@ pub struct PasionRegistrationToken {
     pub id: String,
     #[serde(default)]
     pub token: String,
-    #[serde(default)]
+    #[serde(default, alias = "usage_limit")]
     pub uses_allowed: Option<u64>,
     #[serde(default)]
     pub times_used: u64,
