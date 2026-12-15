@@ -1075,6 +1075,8 @@ async fn basic_server_status(reason: &str) -> Result<String, HttpError> {
     ))
 }
 
+mod room_policy;
+
 fn server_status(scope: &Scope) -> View {
     let (url, url_input) = sidecar(scope);
     let busy = scope.cage(false);
@@ -1142,7 +1144,9 @@ fn server_status(scope: &Scope) -> View {
         });
     });
     reload();
+    let policy = room_policy::panel(scope, reload.clone());
     page("Server status")
+        .fill(policy)
         .fill(label("Palpo admin sidecar URL"))
         .fill(url_input)
         .fill(action(
