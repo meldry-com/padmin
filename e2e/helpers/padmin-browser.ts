@@ -4,7 +4,7 @@ import { PADMIN_URL } from "./services";
 
 const SIDEBAR_BUTTON_LABELS: Record<string, string> = {
   "/": "Dashboard",
-  "/appservices": "Appservices",
+  "/appservices": "App Services",
   "/users": "Users",
 };
 

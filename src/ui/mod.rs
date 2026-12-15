@@ -351,6 +351,103 @@ pub fn app(scope: &Scope, initial: String) -> View {
     ))
 }
 fn navigation(scope: &Scope, ctx: &Rc<Context>, route: Cage<String>) -> View {
+    type NavItem = (&'static str, &'static str, &'static str);
+    const SECTIONS: &[(&str, &[NavItem])] = &[
+        ("", &[("/", "Dashboard", "layout-dashboard")]),
+        (
+            "Identity",
+            &[
+                ("/users", "Users", "users"),
+                ("/users/known", "Known Users", "user"),
+                ("/registration-tokens", "Registration Tokens", "key"),
+                ("/auth-status", "Auth Status", "shield"),
+            ],
+        ),
+        (
+            "Moderation",
+            &[
+                ("/rooms", "Rooms", "message-square"),
+                ("/reports", "Reports", "flag"),
+                ("/server-notices", "Server Notices", "megaphone"),
+            ],
+        ),
+        (
+            "Infrastructure",
+            &[
+                ("/destinations", "Destinations", "globe"),
+                ("/media", "Media", "image"),
+            ],
+        ),
+        (
+            "Server Operations",
+            &[
+                ("/server-status", "Server Status", "activity"),
+                ("/server-actions", "Server Actions", "terminal"),
+                ("/server-notifications", "Server Notifications", "bell"),
+                ("/appservices", "App Services", "plug"),
+            ],
+        ),
+        (
+            "Pasion",
+            &[
+                ("/pasion/accounts", "Accounts", "user-check"),
+                ("/pasion/audit-log", "Audit Log", "scroll-text"),
+                ("/pasion/oauth2-sessions", "OAuth2 Sessions", "lock"),
+                (
+                    "/pasion/personal-sessions",
+                    "Personal Sessions",
+                    "fingerprint",
+                ),
+                ("/pasion/upstream-providers", "Upstream Providers", "server"),
+                ("/pasion/upstream-links", "Upstream Links", "link"),
+                (
+                    "/pasion/notification-templates",
+                    "Notification Templates",
+                    "edit",
+                ),
+                (
+                    "/pasion/connector-health",
+                    "Connector Health",
+                    "heart-pulse",
+                ),
+                (
+                    "/pasion/notification-channels",
+                    "Notification Channels",
+                    "mail",
+                ),
+            ],
+        ),
+        (
+            "Settings",
+            &[("/settings/notifications", "Notifications", "settings")],
+        ),
+    ];
+    let sections = SECTIONS
+        .iter()
+        .map(|&(title, items)| {
+            let links = items
+                .iter()
+                .map(|&(path, caption, icon)| {
+                    link()
+                        .target(crate::utils::config::app_path(path))
+                        .label(widgets::localized(scope, caption.into()))
+                        .class(route.map(move |current| {
+                            let active = if current == path {
+                                " active sidebar-nav-active"
+                            } else {
+                                ""
+                            };
+                            format!("nav nav-link sidebar-nav-button nav-icon-{icon}{active}")
+                        }))
+                })
+                .collect::<Vec<_>>();
+            let mut section = view().class("sidebar-section");
+            if !title.is_empty() {
+                section = section.fill(widgets::label(title).class("sidebar-section-label"));
+            }
+            section.fill(links)
+        })
+        .collect::<Vec<_>>();
     view()
         .role(Role::Navigation)
         .name(widgets::localized(scope, "Administration".into()))
@@ -361,11 +458,13 @@ fn navigation(scope: &Scope, ctx: &Rc<Context>, route: Cage<String>) -> View {
                 "sidebar".into()
             }
         }))
-        .fill((view().class("sidebar-brand").fill((widgets::label("◇").class("brand-shield"),widgets::label("Palpo Admin").class("brand-name"))),view().class("sidebar-nav").fill(
-            [("",vec!["/"]),("Identity",vec!["/users","/registration-tokens","/auth-status"]),("Moderation",vec!["/rooms","/reports","/server-notices"]),("Infrastructure",vec!["/destinations","/media"]),("Server operations",vec!["/server-status","/server-actions","/server-notifications","/appservices"]),("Pasion",vec!["/pasion/accounts","/pasion/audit-log","/pasion/oauth2-sessions","/pasion/personal-sessions","/pasion/upstream-providers","/pasion/upstream-links","/pasion/notification-templates","/pasion/connector-health","/pasion/notification-channels"]),("",vec!["/users/known","/settings/notifications"])].into_iter().map(|(label,paths)| {
-                view().class("sidebar-section").fill(widgets::label(label).class("sidebar-section-label")).fill(paths.into_iter().map(|p|link().target(crate::utils::config::app_path(p)).label(widgets::localized(scope,route_title(p))).class(route.map(move|current| if current==p {"nav nav-link sidebar-nav-button active sidebar-nav-active".into()}else{"nav nav-link sidebar-nav-button".into()}))).collect::<Vec<_>>())
-            }).collect::<Vec<_>>(),
-        )))
+        .fill((
+            view().class("sidebar-brand").fill((
+                widgets::label("◇").class("brand-shield"),
+                widgets::label("Palpo Admin").class("brand-name"),
+            )),
+            view().class("sidebar-nav").fill(sections),
+        ))
 }
 fn header(scope: &Scope, ctx: &Rc<Context>, owner: Scope, logging_out: Cage<bool>) -> View {
     let language = ctx.language;
@@ -659,28 +758,6 @@ fn callback(scope: &Scope) -> View {
         widgets::status(message),
         widgets::action("Restart sign in", || navigate("/login")),
     ))
-}
-
-fn route_title(path: &str) -> String {
-    if path == "/" {
-        return "Dashboard".into();
-    }
-    path.trim_matches('/')
-        .split('/')
-        .map(|s| {
-            s.split('-')
-                .map(|word| {
-                    let mut chars = word.chars();
-                    chars
-                        .next()
-                        .map(|c| c.to_uppercase().to_string() + chars.as_str())
-                        .unwrap_or_default()
-                })
-                .collect::<Vec<_>>()
-                .join(" ")
-        })
-        .collect::<Vec<_>>()
-        .join(" · ")
 }
 
 fn toast_panel(ctx: &Rc<Context>) -> impl Widget {
