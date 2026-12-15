@@ -469,6 +469,32 @@ fn list(scope: &glory::ui::Scope) -> glory::ui::View {
     let load_next = load.clone();
     let scope_for_import = scope.clone();
     let scope_for_export = scope.clone();
+    let check_unlinked = operation(
+        scope,
+        "Find unlinked on this page",
+        busy,
+        message,
+        None,
+        move || async move {
+            if !api::delegated_accounts().await? {
+                return Err(HttpError::message(
+                    "This homeserver manages accounts locally",
+                ));
+            }
+            let mut missing = Vec::new();
+            for row in rows.get() {
+                if api::pasion_account_for(&row.id).await?.is_none() {
+                    missing.push(row);
+                }
+            }
+            let count = missing.len();
+            write(selection, Vec::new());
+            write(rows, missing);
+            Ok(format!(
+                "{count} without Pasion accounts on this page. Search / refresh restores all rows."
+            ))
+        },
+    );
     let mut out =
         w::page("Users").class("page list-page users-list").fill((
             w::label("Manage Matrix users").class("page-description"),
@@ -491,6 +517,7 @@ fn list(scope: &glory::ui::Scope) -> glory::ui::View {
                         load_search();
                     }
                 }),
+                check_unlinked,
                 w::action("Columns", move || columns_open.revise(|v| *v = !*v)),
             )),
             view()
@@ -695,7 +722,14 @@ fn create(scope: &glory::ui::Scope) -> glory::ui::View {
             }
         }
     });
-    let mut out = w::page("Create user").fill((
+    let mut out = w::page("Create user").fill(
+        when(has_pasion, || {
+            view().fill((
+                w::label("Regular members use the configured sign-in service. Bot and support accounts are created only in Matrix.").class("form-description"),
+                w::action("Open Pasion Local Accounts", || crate::ui::navigate("/pasion/accounts")),
+            ))
+        }),
+    ).fill((
         w::label("Add a new user to the Matrix server").class("form-description"),
         username_input
             .full_width()
@@ -783,7 +817,7 @@ fn create(scope: &glory::ui::Scope) -> glory::ui::View {
                         ..Default::default()
                     });
                 }
-                let user = api::create_user(
+                let user_id = api::create_member(
                     &id,
                     CreateUserRequest {
                         password: Some(pass),
@@ -794,17 +828,14 @@ fn create(scope: &glory::ui::Scope) -> glory::ui::View {
                         threepids,
                         ..Default::default()
                     },
+                    api::delegated_accounts().await?,
                 )
                 .await?;
                 if let Some(context) = context {
-                    context.notify(
-                        "user_registered",
-                        format!("User {} created", user.id),
-                        false,
-                    );
+                    context.notify("user_registered", format!("User {user_id} created"), false);
                 }
                 write(password, String::new());
-                crate::ui::navigate(&path("/users", &user.id));
+                crate::ui::navigate(&path("/users", &user_id));
                 Ok("User created".into())
             }
         }),
@@ -1118,12 +1149,38 @@ fn detail(scope: &glory::ui::Scope, id: String) -> glory::ui::View {
     let suspended = scope.cage(false);
     let locked = scope.cage(false);
     let has_pasion = crate::utils::storage::get_item("pasion_url").is_some();
+    let link_status = scope.cage(String::new());
+    let can_link = scope.cage(false);
     let load = {
         let id = id.clone();
         move || {
             let id = id.clone();
             async move {
+                write(can_link, false);
+                write(link_status, String::new());
                 let user = api::get_user(&id).await?;
+                if has_pasion {
+                    let status = match api::delegated_accounts().await {
+                        Ok(false) => "Local Matrix authentication".into(),
+                        Err(e) => format!("Account authority unavailable. {e}"),
+                        Ok(true) => match api::pasion_account_for(&user.id).await {
+                            Ok(Some(_)) => "Pasion account linked".into(),
+                            Ok(None) => {
+                                write(
+                                    can_link,
+                                    !user.user.admin
+                                        && !user.user.deactivated
+                                        && !user.user.locked
+                                        && !user.user.suspended
+                                        && !user.user.is_guest,
+                                );
+                                "Pasion account not linked".into()
+                            }
+                            Err(e) => format!("Cannot check Pasion account. {e}"),
+                        },
+                    };
+                    write(link_status, status);
+                }
                 write(
                     info,
                     format!(
@@ -1178,8 +1235,38 @@ fn detail(scope: &glory::ui::Scope, id: String) -> glory::ui::View {
         out = out.fill(toggle(scope, "Administrator", admin));
     } else {
         let uid = id.clone();
+        let target = id.clone();
+        let link = operation(
+            scope,
+            "Link Pasion account",
+            busy,
+            message,
+            Some(&format!(
+                "Have you verified the identity of {id}? Link this existing account, then set a password in Pasion."
+            )),
+            move || {
+                let target = target.clone();
+                async move {
+                    let account =
+                        crate::api::pasion::pasion_link_existing(api::local_member(&target)?)
+                            .await?;
+                    write(can_link, false);
+                    crate::ui::navigate(&path("/pasion/accounts", &account.id));
+                    Ok("Account linked. Set a password to enable password sign-in.".into())
+                }
+            },
+        );
         out = out.fill((
-            w::label("Administrator status belongs to Pasion."),
+            w::status(link_status),
+            view()
+                .class(can_link.map(|v| {
+                    if *v {
+                        String::new()
+                    } else {
+                        "bulk-hidden".into()
+                    }
+                }))
+                .fill(link),
             operation(
                 scope,
                 "Open Pasion account",
@@ -1189,11 +1276,7 @@ fn detail(scope: &glory::ui::Scope, id: String) -> glory::ui::View {
                 move || {
                     let uid = uid.clone();
                     async move {
-                        let username = uid
-                            .trim_start_matches('@')
-                            .split(':')
-                            .next()
-                            .unwrap_or_default();
+                        let username = api::local_member(&uid)?;
                         let account =
                             crate::api::pasion::pasion_get_user_by_username(username).await?;
                         crate::ui::navigate(&path("/pasion/accounts", &account.id));
@@ -1242,7 +1325,7 @@ fn detail(scope: &glory::ui::Scope, id: String) -> glory::ui::View {
             "Reset password and log out devices",
             busy,
             message,
-            Some("Reset this password and log out all devices?"),
+            Some("Reset this password with the configured sign-in service?"),
             {
                 let id = id.clone();
                 move || {
@@ -1802,13 +1885,32 @@ fn import_panel(scope: &glory::ui::Scope) -> glory::ui::View {
     let busy = scope.cage(false);
     let message = scope.cage(String::new());
     let preview = scope.cage(String::new());
-    let has_pasion = crate::utils::storage::get_item("pasion_url").is_some();
     view().class("panel").fill((w::label("Import users from CSV"),w::label("Passwords left blank are generated securely. Pasion owns administrator privileges when configured. Maximum 5,000 rows."),csv_input.multiline(true),w::status(preview),w::status(message),w::action("Validate import",move||{write(preview,match import_rows(&csv.get()){Ok(rows)=>format!("{} rows; {} administrators; {} generated passwords",rows.len(),rows.iter().filter(|r|r.admin).count(),rows.iter().filter(|r|r.password.is_empty()).count()),Err(e)=>e.to_string()});}),operation(scope,"Import users",busy,message,Some("Create these user accounts from the CSV? Existing users will be skipped, never overwritten."),move||async move{
-        let rows=import_rows(&csv.get())?;let mut created=0;let mut skipped=0;let mut failures=Vec::new();
+        let rows = import_rows(&csv.get())?;
+        let delegated = api::delegated_accounts().await?;
+        let mut created = 0;
+        let mut skipped = 0;
+        let mut failures = Vec::new();
         for row in rows {
-            match api::check_username_available(&row.id).await{Ok(false)=>{skipped+=1;continue;},Err(e)=>{failures.push(format!("{}: {e}",row.id));continue;},Ok(true)=>{}}
-            let password=if row.password.is_empty(){crate::utils::password::generate_random_password()}else{row.password};
-            match api::create_user(&row.id,CreateUserRequest{password:Some(password),displayname:Some(row.name),admin:!has_pasion&&row.admin,deactivated:Some(row.deactivated),..Default::default()}).await{Ok(_)=>created+=1,Err(e)=>failures.push(format!("{}: {e}",row.id))}
+            match api::check_username_available(&row.id).await {
+                Ok(false) => { skipped += 1; continue; }
+                Err(e) => { failures.push(format!("{}: {e}", row.id)); continue; }
+                Ok(true) => {}
+            }
+            let password = if row.password.is_empty() {
+                crate::utils::password::generate_random_password()
+            } else { row.password };
+            let request = CreateUserRequest {
+                password: Some(password),
+                displayname: Some(row.name),
+                admin: !delegated && row.admin,
+                deactivated: Some(row.deactivated),
+                ..Default::default()
+            };
+            match api::create_member(&row.id, request, delegated).await {
+                Ok(_) => created += 1,
+                Err(e) => failures.push(format!("{}: {e}", row.id)),
+            }
         }
         let summary=format!("Import: {created} created, {skipped} existing users skipped, {} failed",failures.len());
         if failures.is_empty(){write(csv,String::new());Ok(summary)}else{Err(HttpError::message(format!("{summary}\n{}",failures.join("\n"))))}
@@ -1896,12 +1998,8 @@ mod tests {
 }
 
 async fn grant_admin(id: &str) -> Result<(), HttpError> {
-    if crate::utils::storage::get_item("pasion_url").is_some() {
-        let username = id
-            .trim_start_matches('@')
-            .split(':')
-            .next()
-            .unwrap_or_default();
+    if api::delegated_accounts().await? {
+        let username = api::local_member(id)?;
         let account = crate::api::pasion::pasion_get_user_by_username(username).await?;
         crate::api::pasion::pasion_update_user(&account.id, serde_json::json!({"admin":true}))
             .await?;

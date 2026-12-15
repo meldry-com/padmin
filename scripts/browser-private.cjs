@@ -7,6 +7,33 @@ async function verify() {
   const page = h.page;
   const button = name => page.getByRole('button', {name, exact:true});
   const status = text => page.locator('.page .status').filter({hasText:text}).first().waitFor();
+  const users = new Set(['louise']);
+  const accounts = new Set();
+  const user = name => ({name:'@'+name+':example.test'});
+  const account = name => ({json:{data:{id:name,attributes:{username:name}}}});
+  const missing = {status:404,json:{error:'not found'}};
+  h.route('GET','/_palpo/admin/v1/registration-policy',()=>({json:{authority:'delegated'}}));
+  h.route('GET','/_palpo/admin/v2/users',()=>({json:{users:[...users].map(user),total:users.size}}));
+  h.route('GET',/\/v2\/users\/[^/]+$/, r=>{
+    const name = decodeURIComponent(r.path).split('@').pop().split(':')[0];
+    return users.has(name) ? {json:user(name)} : missing;
+  });
+  h.route('GET',/\/users\/by-username\/[^/]+$/, r=>{
+    const name = r.path.split('/').pop();
+    return accounts.has(name) ? account(name) : missing;
+  });
+  h.route('POST',/\/api\/admin\/v1\/users$/, r=>{
+    users.add(r.body.username);
+    accounts.add(r.body.username);
+    return account(r.body.username);
+  });
+  h.route('POST',/\/users\/link-existing$/, r=>{
+    accounts.add(r.body.username);
+    return account(r.body.username);
+  });
+  h.route('POST',/\/users\/[^/]+\/set-password$/,()=>({json:{}}));
+  h.route('GET',/\/api\/admin\/v1\/users\/louise$/,()=>account('louise'));
+  h.route('POST',/\/users\/louise\/reset-password$/,()=>({json:{sessions_terminated:0}}));
   let readiness = 200;
   h.route('GET', '/_palpo/admin/v1/readiness', () => readiness === 404
     ? {status:404, json:{errcode:'M_UNRECOGNIZED'}}
@@ -53,9 +80,37 @@ async function verify() {
     await button('Revoke invitation').click();
     await status('Invitation revoked');
     await link.waitFor({state:'hidden'});
+    await h.navigate('/users/create');
+    await page.getByLabel('Username',{exact:true}).fill('newmember');
+    await page.getByLabel('Password',{exact:true}).fill('Synthetic!Password123');
+    await button('Create user').click();
+    await status('Pasion account linked');
+    await h.navigate('/users');
+    await button('Import CSV').click();
+    await page.getByLabel('CSV content: id,displayname,password,admin,deactivated',{exact:true})
+      .fill('id,displayname,password,admin,deactivated\nlouise,,Ignored123!,false,false\ncsvmember,,Synthetic!Password123,false,false');
+    page.once('dialog', dialog => dialog.accept());
+    await button('Import users').click();
+    await page.getByText(/1 created, 1 existing users skipped/).first().waitFor();
+    await page.keyboard.press('Escape');
+    await button('Find unlinked on this page').click();
+    await status('1 without Pasion accounts');
+    await button('User details').click();
+    await status('Pasion account not linked');
+    page.once('dialog', dialog => dialog.accept());
+    await button('Link Pasion account').click();
+    await page.waitForURL(/\/pasion\/accounts\/louise$/);
+    await page.getByLabel('New password',{exact:true}).fill('Changed!Password123');
+    page.once('dialog', dialog => dialog.accept());
+    await button('Reset password').click();
+    await status('Password changed');
+    assert.deepEqual([...accounts],['newmember','csvmember','louise']);
+    assert.deepEqual(h.requests.filter(r=>r.path.endsWith('/link-existing')).map(r=>r.body),[{username:'louise'}]);
+    assert.equal(h.requests.filter(r=>r.path.endsWith('/set-password')).length,2);
+    assert.ok(!h.requests.some(r=>r.method==='PUT' && r.path.includes('/v2/users/')));
     h.assertNoErrors();
     assert.deepEqual(h.unhandled, []);
-    console.log('Readiness, legacy fallback, invitation and revocation passed');
+    console.log('Readiness, invitations, member creation, CSV and linking passed');
   } catch (e) {
     console.error(await page.locator('.page .status').allTextContents());
     throw e;

@@ -68,6 +68,7 @@ async function createHarness(options={}) {
    state.exchanges++;return reply({status:state.tokenStatus,json:state.tokenStatus===200?{access_token:'synthetic-fixture-token',refresh_token:'synthetic-fixture-refresh',expires_in:3600}:{error:'invalid_grant'}});
   }
   for(const h of [...handlers].reverse())if((h.method==='*'||h.method===method)&&(typeof h.match==='string'?h.match===url.pathname:h.match.test(url.pathname)))return reply(await h.handler(record,result));
+  if(url.pathname.endsWith('/_palpo/admin/v1/registration-policy'))return reply({json:{authority:'palpo'}});
   if(url.pathname.endsWith('/_matrix/client/v3/account/whoami'))return reply({status:state.whoamiStatus,json:state.whoamiStatus===200?{user_id:'@fixture:example.test',device_id:'fixture-device'}:{errcode:'M_UNKNOWN_TOKEN',error:'fixture denied'}});
   if(url.pathname.includes('/_matrix/client/v3/profile/'))return reply({json:{displayname:'Fixture'}});
   if(url.pathname.endsWith('/server_version')||url.pathname.endsWith('/api/admin/v1/version'))return reply({status:state.verdict,json:state.verdict===200?{server_version:'fixture',version:'fixture'}:{error:'fixture denial'}});
