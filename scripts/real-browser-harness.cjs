@@ -42,7 +42,7 @@ async function createRealHarness(options={}) {
    assert.equal(exchanged,true);assert.equal(await page.evaluate(()=>localStorage.getItem('access_token')),null);
    results.push('Actual PKCE SHA256 verifier/challenge, password login, consent, token exchange, whoami and dual admin verdict');
   },
-  async navigate(p){const label=p.slice(1).split('/').map(s=>s.split('-').map(w=>w[0]?.toUpperCase()+w.slice(1)).join(' ')).join(' · ');await page.getByRole('link',{name:label,exact:true}).click();await page.waitForURL(baseURL+p);},
+  async navigate(p){await page.locator(`.sidebar a[href="${new URL(baseURL+p).pathname}"]`).click();await page.waitForURL(baseURL+p);},
   async close(){await browser.close();},
   save(name){assert.deepEqual(errors,[]);fs.writeFileSync(localBuildPath('meldry-visual-20261025/padmin/'+name+'.json'),JSON.stringify({baseURL,results,responses,errors},null,2));},
  };

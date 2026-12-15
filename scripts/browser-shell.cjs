@@ -1,13 +1,50 @@
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const {createHarness,CACHE}=require('./fixture-harness.cjs');
+async function checkSidebar(page) {
+ const links=await page.locator('.sidebar .nav-link').evaluateAll(items=>items.map(item=>{
+  const icon=getComputedStyle(item,'::before');
+  return {label:item.textContent,path:item.pathname,mask:icon.maskImage,
+   size:[icon.width,icon.height],overflow:item.scrollWidth-item.clientWidth};
+ }));
+ assert.equal(links.length,24);
+ assert.equal(new Set(links.map(item=>item.mask)).size,links.length);
+ for(const item of links){
+  assert.match(item.mask,/^url\(/,item.path);
+  assert.deepEqual(item.size,['18px','18px'],item.path);
+  assert.ok(item.overflow<=1,item.path);
+ }
+ assert.deepEqual(links.filter(item=>item.path.includes('/pasion/')).map(item=>item.label),[
+  'Accounts','Audit Log','OAuth2 Sessions','Personal Sessions','Upstream Providers',
+  'Upstream Links','Notification Templates','Connector Health','Notification Channels'
+ ]);
+}
 (async()=>{
+ const mounted=await createHarness({prefix:'/admin'});
+ try{
+  await mounted.login();
+  const page=mounted.page;
+  await page.locator('.sidebar a[href="/admin/pasion/accounts"]').click();
+  await page.waitForURL(mounted.baseURL+'/pasion/accounts');
+  await checkSidebar(page);
+  await page.getByRole('button',{name:'Toggle sidebar width'}).click();
+  await page.locator('.shell.compact').waitFor();
+  await checkSidebar(page);
+  await page.setViewportSize({width:320,height:640});
+  await page.getByRole('button',{name:'Toggle navigation'}).click();
+  await page.locator('.sidebar.open .sidebar-section-label').first().waitFor();
+  await checkSidebar(page);
+  mounted.assertNoErrors();
+ }finally{await mounted.close();}
  const h=await createHarness();const p=h.page;const passed=[];
  const button=name=>p.getByRole('button',{name,exact:true});
  const settle=()=>p.waitForTimeout(120);
  const stats=()=>p.evaluate(async()=>JSON.parse((await import('/pkg/padmin.js')).stats()));
  try{
-  await h.login();await p.getByText('Fixture (@fixture:example.test)',{exact:true}).waitFor();await button('Toggle sidebar width').click();await p.locator('.shell.compact').waitFor();await button('Toggle sidebar width').click();await h.navigate('/users/create');
+  await h.login();await p.getByText('Fixture (@fixture:example.test)',{exact:true}).waitFor();
+  await checkSidebar(p);
+  passed.push('Distinct sidebar icons and concise labels at root and under /admin, including compact and mobile layouts');
+  await button('Toggle sidebar width').click();await p.locator('.shell.compact').waitFor();await button('Toggle sidebar width').click();await h.navigate('/users/create');
   const editor=p.getByRole('textbox',{name:'Display name',exact:true});
   await editor.fill('🙂 composition test');
   await editor.evaluate(el=>{window.retainedEditor=el;el.focus();el.setSelectionRange(2,5);});
