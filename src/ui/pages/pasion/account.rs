@@ -240,7 +240,7 @@ pub(super) fn render(scope: &Scope, id: String) -> View {
         skip_input,
         end_input,
         action("Reset password", move || {
-            if !confirm("Set a new password for this Pasion account?") {
+            if !confirm("Set a new password for this sign-in account?") {
                 return;
             }
             let id = uid.clone();
@@ -444,7 +444,7 @@ pub(super) fn render(scope: &Scope, id: String) -> View {
             },
         ),
     ));
-    page("Pasion account").fill((
+    page("Sign-in account").fill((
         action("Back to accounts", || {
             crate::ui::navigate("/pasion/accounts")
         }),

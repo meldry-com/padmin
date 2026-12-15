@@ -7,25 +7,26 @@ async function checkSidebar(page) {
   return {label:item.textContent,path:item.pathname,mask:icon.maskImage,
    size:[icon.width,icon.height],overflow:item.scrollWidth-item.clientWidth};
  }));
- assert.equal(links.length,24);
+ assert.equal(links.length,22);
  assert.equal(new Set(links.map(item=>item.mask)).size,links.length);
  for(const item of links){
   assert.match(item.mask,/^url\(/,item.path);
   assert.deepEqual(item.size,['18px','18px'],item.path);
   assert.ok(item.overflow<=1,item.path);
  }
- assert.deepEqual(links.filter(item=>item.path.includes('/pasion/')).map(item=>item.label),[
-  'Accounts','Audit Log','OAuth2 Sessions','Personal Sessions','Upstream Providers',
-  'Upstream Links','Notification Templates','Connector Health','Notification Channels'
- ]);
+ assert.ok(!links.some(item=>/\/(pasion\/accounts|users\/known)$/.test(item.path)));
+ assert.equal(await page.locator('.sidebar').getByText('Pasion',{exact:true}).count(),0);
 }
 (async()=>{
  const mounted=await createHarness({prefix:'/admin'});
  try{
   await mounted.login();
   const page=mounted.page;
-  await page.locator('.sidebar a[href="/admin/pasion/accounts"]').click();
+  await mounted.navigate('/users/known');
+  await page.locator('.user-tabs a[href="/admin/pasion/accounts"]').click();
   await page.waitForURL(mounted.baseURL+'/pasion/accounts');
+  assert.equal(await page.locator('.sidebar .active').innerText(),'Users');
+  assert.equal(await page.locator('.user-tabs .tab-active').innerText(),'Sign-in accounts');
   await checkSidebar(page);
   await page.getByRole('button',{name:'Toggle sidebar width'}).click();
   await page.locator('.shell.compact').waitFor();
@@ -43,12 +44,25 @@ async function checkSidebar(page) {
  try{
   await h.login();await p.getByText('Fixture (@fixture:example.test)',{exact:true}).waitFor();
   await checkSidebar(p);
+  const rows=p.getByRole('combobox',{name:'Rows per page'});
+  await h.navigate('/users');
+  assert.equal(await p.locator('select:visible').count(),0);
+  await rows.click();
+  await p.keyboard.press('ArrowDown');
+  await p.keyboard.press('Enter');
+  await rows.getByText('50',{exact:true}).waitFor();
+  await rows.click();
+  await p.keyboard.press('Escape');
+  assert.equal(await rows.getAttribute('aria-expanded'),'false');
+  for(const icon of ['.desktop-toggle','.theme-toggle','.notifications>button','.control-contrast','.control-shortcuts']){
+   assert.equal(await p.locator('.header '+icon).evaluate(el=>getComputedStyle(el,'::before').width),'18px');
+  }
   passed.push('Distinct sidebar icons and concise labels at root and under /admin, including compact and mobile layouts');
   await button('Toggle sidebar width').click();await p.locator('.shell.compact').waitFor();await button('Toggle sidebar width').click();await h.navigate('/users/create');
   const editor=p.getByRole('textbox',{name:'Display name',exact:true});
   await editor.fill('🙂 composition test');
   await editor.evaluate(el=>{window.retainedEditor=el;el.focus();el.setSelectionRange(2,5);});
-  await p.getByRole('combobox',{name:'Language',exact:true}).selectOption('zh-CN');await p.getByRole('heading',{name:'创建用户',exact:true}).waitFor();
+  await p.getByRole('combobox',{name:'Language',exact:true}).click();await p.getByRole('option',{name:'中文',exact:true}).click();await p.getByRole('heading',{name:'创建用户',exact:true}).waitFor();
   assert.equal(await p.evaluate(()=>window.retainedEditor.isConnected),true);
   assert.equal(await p.evaluate(()=>window.retainedEditor.value),'🙂 composition test');
   assert.deepEqual(await p.evaluate(()=>[window.retainedEditor.selectionStart,window.retainedEditor.selectionEnd]),[2,5]);
@@ -56,7 +70,7 @@ async function checkSidebar(page) {
   await p.evaluate(()=>{const el=window.retainedEditor;el.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true,data:''}));el.value='🙂中文输入';el.setSelectionRange(4,4);el.dispatchEvent(new InputEvent('input',{bubbles:true,data:'中文',inputType:'insertCompositionText',isComposing:true}));});
   await settle();assert.equal(await p.evaluate(()=>window.retainedEditor.isConnected&&window.retainedEditor.value==='🙂中文输入'),true);
   await p.evaluate(()=>window.retainedEditor.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true,data:'中文'})));
-  await p.getByRole('combobox',{name:'Language',exact:true}).selectOption('en');await p.getByRole('heading',{name:'Create user',exact:true}).waitFor();
+  await p.getByRole('combobox',{name:'Language',exact:true}).click();await p.getByRole('option',{name:'English',exact:true}).click();await p.getByRole('heading',{name:'Create user',exact:true}).waitFor();
   passed.push('Language bindings update existing controls, preserving identity, value and UTF-16 selection');
   await button('Dark').click();await p.locator('.padmin.dark').waitFor();
   await button('High contrast').click();await p.locator('.padmin.high-contrast').waitFor();
