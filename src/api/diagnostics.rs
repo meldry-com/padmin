@@ -17,6 +17,9 @@ fn check(name: &str, endpoint: &str, outcome: impl Into<String>) -> Diagnostic {
 }
 fn registration_summary(config: &serde_json::Value, delegated: bool) -> String {
     let mode = match config["registration_mode"].as_str() {
+        Some("invite_only") => {
+            "Invitation required. Use Pasion accounts to issue a single-use link."
+        }
         Some("closed") => "Closed to self-registration. Administrators can create accounts.",
         Some("open") => "Open subject to the enabled sign-up methods.",
         _ => "No global policy reported. Check individual sign-up methods.",
