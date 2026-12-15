@@ -4,6 +4,46 @@ const {createHarness,CACHE}=require('./fixture-harness.cjs');
  let caseNumber=0;
  async function run(test){const id=++caseNumber;console.log('Auth case '+id+' starting');const h=await createHarness();try{await test(h);h.assertNoErrors();console.log('Auth case '+id+' assertions complete');}finally{console.log('Auth case '+id+' closing');await h.close();console.log('Auth case '+id+' closed');}}
  await run(async h=>{
+  const p=h.page;
+  await p.addInitScript(()=>localStorage.setItem('theme',JSON.stringify('dark')));
+  await p.route('**/authorize?**',r=>r.fulfill({status:204}));
+  await p.setViewportSize({width:1222,height:940});
+  await p.goto(h.baseURL+'/login');
+  const container=p.locator('.dark .login-container');
+  const button=p.getByRole('button',{name:'Sign in',exact:true});
+  await button.waitFor();
+  await p.evaluate(()=>document.fonts.ready);
+  const before=await container.boundingBox();
+  const request=p.waitForRequest('**/authorize?**');
+  await button.click();
+  await request;
+  const pending=p.getByRole('button',{name:'Signing in...',exact:true});
+  await pending.waitFor();
+  assert.ok(await pending.isDisabled());
+  assert.equal(await p.locator('.toast,.login-card .status:visible').count(),0);
+  assert.deepEqual(await container.boundingBox(),before);
+  for(const [width,height] of [[1222,940],[700,320],[320,568]]){
+   await p.setViewportSize({width,height});
+   const box=await container.boundingBox();
+   assert.ok(Math.abs(box.x+box.width/2-width/2)<2);
+   assert.ok(box.y>=0);
+   if(box.height+32<=height)assert.ok(Math.abs(box.y+box.height/2-height/2)<2);
+   else assert.ok(await p.locator('.main').evaluate(el=>el.scrollHeight>el.clientHeight));
+  }
+  passed.push('Pending OAuth stays centered and scrollable with one disabled progress button');
+ });
+ await run(async h=>{
+  const p=h.page;
+  await p.addInitScript(()=>Object.defineProperty(window,'sessionStorage',{get(){throw new Error('Unavailable');}}));
+  await p.goto(h.baseURL+'/login');
+  const button=p.getByRole('button',{name:'Sign in',exact:true});
+  await button.click();
+  await p.locator('.login-card .status:visible').waitFor();
+  assert.ok(await button.isEnabled());
+  assert.equal(await p.locator('.toast').count(),0);
+  passed.push('OAuth startup failure shows one inline error and allows retry');
+ });
+ await run(async h=>{
   const p=h.page;let fails=true;
   await p.route('**/config.json',r=>r.fulfill(fails?{status:500,json:{error:'configuration unavailable'}}:{json:{pasion_public_url:'http://127.0.0.1:8789',oauth_client_id:'fixture-client'}}));
   await p.goto(h.baseURL+'/login');await p.getByText('Unable to load config.json',{exact:true}).waitFor();
