@@ -154,6 +154,7 @@ fn list(scope: &glory::ui::Scope) -> glory::ui::View {
             )),
         ),
     ));
+    let mut controls = view().class("room-controls");
     for (label, key) in [
         ("Sort by room name", "name"),
         ("Sort by member count", "joined_members"),
@@ -161,7 +162,7 @@ fn list(scope: &glory::ui::Scope) -> glory::ui::View {
         ("Sort by state events", "state_events"),
     ] {
         let load = load.clone();
-        out = out.fill(w::action(label, move || {
+        controls = controls.fill(w::action(label, move || {
             if !busy.get() {
                 write(order, key.into());
                 write(page, 1);
@@ -169,23 +170,36 @@ fn list(scope: &glory::ui::Scope) -> glory::ui::View {
             }
         }));
     }
+    out = out.fill(controls.fill(w::action("Reverse sort", {
+        let load = load.clone();
+        move || {
+            if !busy.get() {
+                descending.revise(|v| *v = !*v);
+                write(page, 1);
+                load();
+            }
+        }
+    })));
+    let mut controls = view().class("room-controls");
     for (caption, value) in [
         ("All room types", "all"),
         ("Public rooms", "public"),
         ("Private rooms", "private"),
         ("Encrypted rooms", "encrypted"),
     ] {
-        out = out.fill(w::action(caption, move || {
+        controls = controls.fill(w::action(caption, move || {
             write(kind, value.into());
             remember("rooms.kind", value);
             write(selection, Vec::new());
         }));
     }
+    out = out.fill(controls);
+    let mut controls = view().class("room-controls");
     for (caption, deleting) in [
         ("Delete selected rooms", true),
         ("Block selected rooms", false),
     ] {
-        out = out.fill(
+        controls = controls.fill(
             operation(
                 scope,
                 caption,
@@ -245,7 +259,7 @@ fn list(scope: &glory::ui::Scope) -> glory::ui::View {
             })),
         );
     }
-    out.fill((
+    out = out.fill(controls.fill((
         w::action("Select all rooms on this page", move || {
             write(
                 selection,
@@ -253,34 +267,28 @@ fn list(scope: &glory::ui::Scope) -> glory::ui::View {
             )
         }),
         w::action("Clear room selection", move || write(selection, Vec::new())),
-        w::action("Reverse sort", {
-            let load = load.clone();
-            move || {
-                if !busy.get() {
-                    descending.revise(|v| *v = !*v);
-                    write(page, 1);
-                    load();
+    )));
+    out.fill((
+        view().class("room-controls").fill((
+            w::action("Previous page", {
+                let load = load.clone();
+                move || {
+                    if !busy.get() && page.get() > 1 {
+                        page.revise(|p| *p -= 1);
+                        load();
+                    }
                 }
-            }
-        }),
-        w::action("Previous page", {
-            let load = load.clone();
-            move || {
-                if !busy.get() && page.get() > 1 {
-                    page.revise(|p| *p -= 1);
-                    load();
+            }),
+            w::action("Next page", {
+                let load = load.clone();
+                move || {
+                    if !busy.get() && page.get() * size.get() < total.get() {
+                        page.revise(|p| *p += 1);
+                        load();
+                    }
                 }
-            }
-        }),
-        w::action("Next page", {
-            let load = load.clone();
-            move || {
-                if !busy.get() && page.get() * size.get() < total.get() {
-                    page.revise(|p| *p += 1);
-                    load();
-                }
-            }
-        }),
+            }),
+        )),
         view().class("table-container").fill((
             each(
                 scope.bond(move || vec![visible.get()]),

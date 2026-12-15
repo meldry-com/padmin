@@ -565,6 +565,7 @@ fn login(scope: &Scope) -> View {
     let busy = scope.cage(false);
     let message = scope.cage(String::new());
     let owner = scope.clone();
+    let language = context::get(scope).expect("login context").language;
     view().class("page login-page").fill(
         view().class("login-container").fill((
             view().class("login-brand").fill((
@@ -579,14 +580,39 @@ fn login(scope: &Scope) -> View {
                 widgets::label("Sign in with your account to access the admin dashboard")
                     .class("login-hint"),
                 widgets::status(message),
-                widgets::action("Sign in", move || {
-                    widgets::submit(&owner, busy, message, async {
-                        crate::api::auth::start_oauth_login().await?;
-                        Ok("Redirecting…".into())
-                    })
-                })
-                .enabled(busy.map(|v| !*v))
-                .class("login-submit btn-primary"),
+                sapid::button()
+                    .unstyled()
+                    .class("login-submit btn-primary")
+                    .label(scope.bond(move || {
+                        let caption = if busy.get() {
+                            "Signing in..."
+                        } else {
+                            "Sign in"
+                        };
+                        i18n::translate_text(caption, language.get())
+                    }))
+                    .enabled(busy.map(|v| !*v))
+                    .on_press(move || {
+                        if busy.get() {
+                            return;
+                        }
+                        busy.revise(|v| *v = true);
+                        message.revise(String::clear);
+                        widgets::spawn(&owner, async move {
+                            match crate::api::auth::start_oauth_login().await {
+                                Err(error) => {
+                                    let _ = message.try_revise(|v| *v = error.to_string());
+                                }
+                                Ok(()) => {
+                                    // Assigning location returns before navigation. Allow retry
+                                    // if the browser cancels it or restores this page.
+                                    #[cfg(target_arch = "wasm32")]
+                                    gloo_timers::future::TimeoutFuture::new(15000).await;
+                                }
+                            }
+                            let _ = busy.try_revise(|v| *v = false);
+                        });
+                    }),
             )),
             widgets::label("Palpo Admin - Matrix Server Management").class("login-footer"),
         )),
