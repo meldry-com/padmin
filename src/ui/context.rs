@@ -105,11 +105,6 @@ pub fn install(scope: &Scope) -> Rc<Context> {
             "pasion_url".into(),
             crate::utils::config::pasion_proxy_base(&origin),
         );
-        context.settings.borrow_mut().insert(
-            "palpo_admin_url".into(),
-            storage::get_item("palpo_admin_url")
-                .unwrap_or_else(|| format!("{origin}/_palpo/admin/v1")),
-        );
     }
     let runtime = scope.id().runtime();
     ROOTS.with(|roots| roots.borrow_mut().insert(runtime, Rc::downgrade(&context)));

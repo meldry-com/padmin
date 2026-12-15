@@ -44,6 +44,11 @@ route('POST','/_palpo/admin/v1/appservices',r=>{if(installed.has(r.body.id))retu
 route('PUT',/^\/_palpo\/admin\/v1\/appservices\/.*\/url$/,r=>{const id=decodeURIComponent(r.path.split('/').at(-2)),reg=installed.get(id);if(reg.url!==r.body.expected_url)return {status:409,json:{errcode:'M_INVALID_PARAM',error:'Appservice URL changed; read back before retrying'}};reg.url=r.body.url;return {json:{id,url:reg.url}};});
 route('POST',/^\/_palpo\/admin\/v1\/appservices\/.*\/(enable|disable)$/,r=>{const id=r.path.split('/').at(-2);installed.get(id).disabled=r.path.endsWith('/disable');return {json:{}};});
 route('DELETE',/^\/_palpo\/admin\/v1\/appservices\//,r=>{installed.delete(r.path.split('/').at(-1));return {json:{}};});
+route('GET','/_palpo/admin/v1/readiness',()=>({json:{
+ readiness:{ready:false,startup_complete:true,shutting_down:false,database:'timed_out',
+ supervised_workers_healthy:true,outbound_worker:{ready:true,restart_count:0}},
+ federation_enabled:false,private_room_creation:true
+}}));
 route('GET','/_missing/status',()=>({status:404,json:{errcode:'M_UNRECOGNIZED'}}));
 route('GET','/_sidecar/status',()=>({json:{success:true,ok:true,host:'fixture-host',results:[{ok:false,label:'database',category:'storage',reason:'fixture warning',help:'https://help.example.test/component'}]}}));
 route('GET','/_sidecar/lock',()=>({json:{command:null}}));
@@ -113,6 +118,8 @@ try{
  await button('Refresh / Retry').click();
  await status('Sidecar /status was not found (404)');
  await status('Palpo version: fixture');
+ await status('Server: Not ready');
+ await status('Database: timed_out');
  assert.equal(await p.getByRole('link',{name:'Component help: database',exact:true}).count(),0);
  assert.equal(await p.getByText(/Healthy: true/).count(),0);
  await field('Palpo admin sidecar URL').fill('');
