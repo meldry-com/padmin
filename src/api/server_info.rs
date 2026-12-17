@@ -6,7 +6,7 @@ use crate::utils::error::HttpError;
 pub struct AdminSnapshot {
     readiness: Readiness,
     federation_enabled: bool,
-    private_room_creation: bool,
+    private_room_creation: Option<bool>,
 }
 
 #[derive(serde::Deserialize)]
@@ -46,6 +46,8 @@ impl AdminSnapshot {
             worker.restart_count,
             self.federation_enabled,
             self.private_room_creation
+                .map(|v| v.to_string())
+                .unwrap_or_else(|| "unknown".into())
         )
     }
 }
@@ -75,6 +77,23 @@ fn readiness_reports_degraded_state_and_requires_real_data() {
     let snapshot: AdminSnapshot = serde_json::from_value(data).unwrap();
     assert!(snapshot.summary().contains("Shutting down"));
     assert!(serde_json::from_str::<AdminSnapshot>("{}").is_err());
+}
+
+#[test]
+fn readiness_accepts_unknown_room_creation_policy() {
+    let degraded = serde_json::json!({
+        "readiness": {"ready":false, "startup_complete":true, "shutting_down":false,
+            "database":"timed_out", "supervised_workers_healthy":true,
+            "outbound_worker":{"ready":true,"restart_count":2}},
+        "federation_enabled":false,
+        "private_room_creation":null,
+    });
+    let summary = serde_json::from_value::<AdminSnapshot>(degraded)
+        .unwrap()
+        .summary();
+    assert!(summary.contains("Not ready"));
+    assert!(summary.contains("Database: timed_out"));
+    assert!(summary.contains("Private room creation policy: unknown"));
 }
 
 pub async fn get_server_version() -> Result<String, HttpError> {
