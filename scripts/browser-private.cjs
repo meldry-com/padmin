@@ -49,13 +49,24 @@ async function verify() {
     policyMode = r.body.registration_mode==='inherit' ? null : r.body.registration_mode;
     return {json:policy()};
   });
+  let roomLegacy = true, roomMode = 'inherit', roomRev = 0;
+  const roomPath = '/_palpo/admin/v1/room-creation-policy';
+  const roomState = () => ({mode:roomMode,revision:roomRev,allow_encryption:true,
+    private_room_creation:roomMode!=='standard',configured_private_room_creation:true});
+  h.route('GET',roomPath,()=>roomLegacy ? missing : {json:roomState()});
+  h.route('PUT',roomPath,request=>{
+    if(request.body.revision!==roomRev) return {status:409,json:{errcode:'M_INVALID_PARAM',error:'stale'}};
+    roomMode=request.body.mode;
+    roomRev++;
+    return {json:roomState()};
+  });
   let readiness = 200;
   h.route('GET', '/_palpo/admin/v1/readiness', () => readiness === 404
     ? {status:404, json:{errcode:'M_UNRECOGNIZED'}}
     : {json:{
         readiness:{ready:false,startup_complete:true,shutting_down:false,database:'timed_out',
           supervised_workers_healthy:true,outbound_worker:{ready:true,restart_count:0}},
-        federation_enabled:false,private_room_creation:true
+        federation_enabled:false,private_room_creation:roomState().private_room_creation
     }});
   h.route('GET', /\/api\/admin\/v1\/site-config$/, () => ({json:policy()}));
   h.route('GET', '/_missing/status', () => ({status:404, json:{errcode:'M_UNRECOGNIZED'}}));
@@ -72,6 +83,33 @@ async function verify() {
     await status('Database: timed_out');
     await status('Federation enabled: false');
     assert.ok(!h.requests.some(r => r.path === '/_palpo/admin/v1/status'));
+    await status('This Palpo version uses the server configuration');
+    const roomSave = button('Save room policy');
+    assert.ok(await roomSave.isDisabled());
+    roomLegacy=false;
+    await button('Reload room policy').click();
+    await page.getByText('Private creation is required for new rooms.',{exact:true}).waitFor();
+    const changeRoom = async name => {
+      await page.getByRole('combobox',{name:'Room creation mode'}).click();
+      await page.getByRole('option',{name,exact:true}).click();
+      page.once('dialog',d=>d.accept());
+      await roomSave.click();
+    };
+    await changeRoom('Standard rules');
+    await status('Private room creation policy: false');
+    assert.equal(roomMode,'standard');
+    roomRev++;
+    await changeRoom('Require private rooms');
+    await status('Room policy changed elsewhere');
+    assert.ok(await roomSave.isDisabled());
+    await button('Reload room policy').click();
+    await page.getByText('Standard room creation rules apply.',{exact:true}).waitFor();
+    await changeRoom('Require private rooms');
+    await status('Private room creation policy: true');
+    assert.equal(roomMode,'private');
+    await changeRoom('Server default');
+    await status('Room policy saved');
+    assert.equal(roomMode,'inherit');
     const sidecar = page.getByRole('textbox', {name:'Palpo admin sidecar URL',exact:true});
     await sidecar.fill('/_missing');
     await button('Refresh / Retry').click();
@@ -167,7 +205,7 @@ async function verify() {
     assert.ok(!h.requests.some(r=>r.method==='PUT' && r.path.includes('/v2/users/')));
     h.assertNoErrors();
     assert.deepEqual(h.unhandled, []);
-    console.log('Readiness, invitations, member creation, CSV and linking passed');
+    console.log('Readiness, room policies, invitations, member creation, CSV and linking passed');
   } catch (e) {
     console.error(await page.locator('.page .status').allTextContents());
     throw e;

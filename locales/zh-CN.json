@@ -558,5 +558,20 @@
   "Require an invitation? All valid registration tokens will be accepted.": "改为仅限邀请？所有有效注册令牌仍可使用。",
   "Close public registration? Existing members can still sign in.": "关闭公开注册？已有成员仍可登录。",
   "Registration policy saved": "注册策略已保存",
-  "Registration changed elsewhere. Reload before saving.": "其他管理员已修改注册策略，请重新加载后再保存。"
+  "Registration changed elsewhere. Reload before saving.": "其他管理员已修改注册策略，请重新加载后再保存。",
+  "Private room creation": "新建私密房间",
+  "Room creation mode": "房间创建模式",
+  "Require private rooms": "强制私密房间",
+  "Standard rules": "标准规则",
+  "Save room policy": "保存房间策略",
+  "Reload room policy": "重新加载房间策略",
+  "Room policy saved": "房间策略已保存",
+  "Private chats require encryption support": "私密聊天需要启用加密支持",
+  "Room policy changed elsewhere. Reload before saving.": "房间策略已被其他管理员修改，请重新加载后再保存。",
+  "Require private rooms for new conversations?": "新建房间时强制使用私密模式？",
+  "Use standard creation rules? New rooms may be public or unencrypted.": "使用标准创建规则？新房间可能公开或未加密。",
+  "Private creation is required for new rooms.": "新房间必须为私密房间。",
+  "Standard room creation rules apply.": "当前使用标准房间创建规则。",
+  "Private rooms start invite-only without guest access. New chats start encrypted. Existing rooms and later changes are unaffected.": "新建私密房间时仅允许受邀者加入，禁止访客访问，新聊天启用加密。已有房间和后续设置变更不受影响。",
+  "This Palpo version uses the server configuration. Upgrade Palpo to edit this policy.": "当前 Palpo 版本沿用服务器配置。升级 Palpo 后即可修改此策略。"
 }

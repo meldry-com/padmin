@@ -21,6 +21,12 @@ A web-based admin dashboard for [Palpo](https://github.com/palpo-im/palpo) Matri
 - **Auth Status** - View authentication and delegated auth status
 - **Destinations** - Manage federation destinations
 
+## New room privacy
+
+Use **Server Status → Private room creation** to require invite-only rooms without guest access and Megolm encryption for new chats. **Standard rules** removes that requirement. **Server default** restores the loaded Palpo configuration. Changes apply immediately to subsequent room creation requests. Existing rooms, later state changes and federation are independent. Spaces do not automatically receive encryption.
+
+Upgrade Palpo and apply its database migrations before using the editor. Older servers continue using their configuration. Manage registration separately under **Users → Sign-in accounts**.
+
 ## Browser sessions
 
 Reloading a protected page restores the current tab's OAuth session after loading runtime configuration. Padmin checks Matrix identity and both administrator endpoints before displaying protected content. An expired access token can be refreshed once. Signing out clears the tab session and signals other open tabs.

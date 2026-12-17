@@ -52,6 +52,61 @@ impl AdminSnapshot {
     }
 }
 
+const ROOM_POLICY: &str = "/_palpo/admin/v1/room-creation-policy";
+
+#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
+pub struct RoomPolicy {
+    pub mode: String,
+    pub private_room_creation: bool,
+    pub configured_private_room_creation: bool,
+    pub allow_encryption: bool,
+    revision: i64,
+}
+
+impl RoomPolicy {
+    pub fn requires_private(&self, mode: &str) -> Result<bool, HttpError> {
+        let enabled = match mode {
+            "inherit" => self.configured_private_room_creation,
+            "private" => true,
+            "standard" => false,
+            _ => return Err(HttpError::message("Unknown room creation mode")),
+        };
+        if enabled && !self.allow_encryption {
+            return Err(HttpError::message(
+                "Private chats require encryption support",
+            ));
+        }
+        Ok(enabled)
+    }
+
+    pub async fn save(&self, mode: &str) -> Result<Self, HttpError> {
+        self.requires_private(mode)?;
+        let body = serde_json::json!({"mode":mode,"revision":self.revision});
+        api_client(&build_url(ROOM_POLICY, &[])?, "PUT", Some(body.to_string())).await
+    }
+}
+
+pub async fn room_policy() -> Result<RoomPolicy, HttpError> {
+    api_client(&build_url(ROOM_POLICY, &[])?, "GET", None).await
+}
+
+#[test]
+fn legacy_private_default_requires_encryption_when_restored() {
+    let mut policy = RoomPolicy {
+        mode: "standard".into(),
+        private_room_creation: false,
+        configured_private_room_creation: true,
+        allow_encryption: false,
+        revision: 3,
+    };
+    assert!(policy.requires_private("inherit").is_err());
+    assert!(policy.requires_private("private").is_err());
+    assert!(policy.requires_private("unknown").is_err());
+    assert!(!policy.requires_private("standard").unwrap());
+    policy.allow_encryption = true;
+    assert!(policy.requires_private("inherit").unwrap());
+}
+
 pub async fn get_admin_snapshot() -> Result<Option<AdminSnapshot>, HttpError> {
     let path = build_url("/_palpo/admin/v1/readiness", &[])?;
     match api_client(&path, "GET", None).await {
