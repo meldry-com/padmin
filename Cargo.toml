@@ -9,8 +9,8 @@ edition = "2024"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-glory = { version = "0.13.0", features = ["web", "ssr"] }
-sapid = "0.13.0"
+glory = { version = "0.14.0", features = ["web", "ssr"] }
+sapid = { git = "https://github.com/taidge/sapid", rev = "7cbfb19ef4e31e5c79a18b466adef9e3c4510732" }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.149"
 serde-saphyr = "3.0.0"
