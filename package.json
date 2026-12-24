@@ -39,7 +39,7 @@
   },
   "homepage": "https://github.com/taidge/padmin#readme",
   "devDependencies": {
-    "@playwright/test": "^1.66.0",
+    "@playwright/test": "^1.66.1",
     "pg": "^8.23.1"
   }
 }
