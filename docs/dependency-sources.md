@@ -1,12 +1,12 @@
 # Cargo 依赖来源与更新
 
-Padmin 从 crates.io 获取 Glory 和 Sapid。两个依赖当前均为 0.13.0，需要 Rust 1.99 或更高版本。应用保留 Glory 的 `web` 和 `ssr` 功能，Sapid 与应用共用同一份 Glory。
+Padmin 从 crates.io 获取 Glory 0.14.0。Sapid 0.13.x 依赖 Glory 0.13，因此暂时锁定 Sapid 上游适配 Glory 0.14 的提交 7cbfb19。构建需要 Rust 1.99 或更高版本。应用保留 Glory 的 `web` 和 `ssr` 功能，Sapid 与应用共用同一份 Glory。
 
 ## 清单与锁
 
-`Cargo.toml` 声明版本范围，`Cargo.lock` 记录具体版本、来源和校验和。默认构建和 CI 使用同一份锁文件，无需 Git 或本地路径覆盖。
+`Cargo.toml` 声明版本范围或 Git 提交，`Cargo.lock` 记录具体版本、来源和校验和。默认构建和 CI 使用同一份锁文件，由 Cargo 获取依赖。
 
-更新时运行 `cargo update -p glory -p sapid`，检查锁文件，再运行 `cargo check --locked --target wasm32-unknown-unknown` 和 `cargo test --locked`。
+Sapid 0.14.0 发布到 crates.io 后，将清单中的 Sapid 依赖改回版本号。更新时运行 `cargo update -p glory -p sapid`，检查锁文件，再运行 `cargo check --locked --target wasm32-unknown-unknown` 和 `cargo test --locked`。
 
 ## 构建入口
 

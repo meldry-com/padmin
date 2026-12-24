@@ -254,38 +254,17 @@ dependencies = [
 
 [[package]]
 name = "glory"
-version = "0.13.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0b9841e67b1228a2fb3f6ba4b2dac5e4d91fb6857e1d73a3092295c25d27e05c"
-dependencies = [
- "glory-core 0.13.1",
- "glory-render 0.13.1",
- "glory-style 0.13.1",
- "glory-ui 0.13.1",
-]
-
-[[package]]
-name = "glory"
 version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9d6ff405c56f3417e6fa2089538340c960f0a54ef612d422aa0079cc08ff91b2"
 dependencies = [
- "glory-core 0.14.0",
+ "glory-core",
  "glory-html",
- "glory-render 0.14.0",
+ "glory-render",
  "glory-ssr",
- "glory-style 0.14.0",
- "glory-ui 0.14.0",
+ "glory-style",
+ "glory-ui",
  "glory-web",
-]
-
-[[package]]
-name = "glory-core"
-version = "0.13.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "03a56ab29d7125e56eb42a2852caa292f09736ace44c17ff452a6b0b57c68609"
-dependencies = [
- "glory-runtime-types 0.13.1",
 ]
 
 [[package]]
@@ -294,14 +273,8 @@ version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f092d7315301636121ffcefd7bbf8e9b009c9bba25c050d86442a5a0438c957c"
 dependencies = [
- "glory-runtime-types 0.14.0",
+ "glory-runtime-types",
 ]
-
-[[package]]
-name = "glory-href"
-version = "0.13.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "053a926a4ca6a0e136481dc10eea0ae381c7a42f21f0dbdedeb2aaeb95fdd951"
 
 [[package]]
 name = "glory-href"
@@ -315,20 +288,9 @@ version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3df13058eca67b86ad4a02f94281686417e25ab9480c849c74493760140c5cd3"
 dependencies = [
- "glory-href 0.14.0",
- "glory-render 0.14.0",
- "glory-style 0.14.0",
-]
-
-[[package]]
-name = "glory-render"
-version = "0.13.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "38900989bf29bf39f70c0b16069d7210603be7b330a823376a718f3b039342b6"
-dependencies = [
- "glory-href 0.13.1",
- "glory-runtime-types 0.13.1",
- "glory-style 0.13.1",
+ "glory-href",
+ "glory-render",
+ "glory-style",
 ]
 
 [[package]]
@@ -337,16 +299,10 @@ version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ed5f52797b918e557e04a3d3523b71a2335aac9ba1219d0e99bf25570cd2274e"
 dependencies = [
- "glory-href 0.14.0",
- "glory-runtime-types 0.14.0",
- "glory-style 0.14.0",
+ "glory-href",
+ "glory-runtime-types",
+ "glory-style",
 ]
-
-[[package]]
-name = "glory-runtime-types"
-version = "0.13.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "63f8da7496c883c69678c46829c1459a5079957c326c992309c2f27701a0df57"
 
 [[package]]
 name = "glory-runtime-types"
@@ -360,17 +316,11 @@ version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "aa9a283f8efe95ec4d2920e24c103e85f71336960ed9bf0a0adb019b9f86b662"
 dependencies = [
- "glory-core 0.14.0",
+ "glory-core",
  "glory-html",
- "glory-render 0.14.0",
- "glory-ui 0.14.0",
+ "glory-render",
+ "glory-ui",
 ]
-
-[[package]]
-name = "glory-style"
-version = "0.13.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cd0baed991c50b5d0c9fe60f303f83c72039d65fa385fc0809109c0f06d6ffe2"
 
 [[package]]
 name = "glory-style"
@@ -380,24 +330,13 @@ checksum = "7d031e7a268b4ee21cc56325e75c372f3dbc20d56b0b1c62b2a827d90caa5ae6"
 
 [[package]]
 name = "glory-ui"
-version = "0.13.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b7c9dd4249e0bac2d5e82c09ef84e9d5415186209e552c355fbbeb5e2014348e"
-dependencies = [
- "glory-core 0.13.1",
- "glory-render 0.13.1",
- "glory-style 0.13.1",
-]
-
-[[package]]
-name = "glory-ui"
 version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ca2854f533862427e4b9912a42959eaf15ee9979bbcd7bcbdcdd3a8942c81e85"
 dependencies = [
- "glory-core 0.14.0",
- "glory-render 0.14.0",
- "glory-style 0.14.0",
+ "glory-core",
+ "glory-render",
+ "glory-style",
 ]
 
 [[package]]
@@ -407,10 +346,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b2118e809e81113d4737b933e17a7f0e6692ac76d8ee9f9daea8e14b03909834"
 dependencies = [
  "futures-util",
- "glory-core 0.14.0",
+ "glory-core",
  "glory-html",
- "glory-render 0.14.0",
- "glory-ui 0.14.0",
+ "glory-render",
+ "glory-ui",
  "js-sys",
  "wasm-bindgen",
  "wasm-bindgen-futures",
@@ -519,7 +458,7 @@ dependencies = [
  "futures",
  "gloo-net",
  "gloo-timers",
- "glory 0.14.0",
+ "glory",
  "js-sys",
  "log",
  "regex-lite",
@@ -591,11 +530,10 @@ checksum = "b39cdef0fa800fc44525c84ccb54a029961a8215f9619753635a9c0d2538d46d"
 
 [[package]]
 name = "sapid"
-version = "0.13.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3015435087a98e66e458089e2a91636dadfdc91c6cb3fadac6167c11ffea57fc"
+version = "0.14.0"
+source = "git+https://github.com/taidge/sapid?rev=7cbfb19ef4e31e5c79a18b466adef9e3c4510732#7cbfb19ef4e31e5c79a18b466adef9e3c4510732"
 dependencies = [
- "glory 0.13.1",
+ "glory",
 ]
 
 [[package]]
